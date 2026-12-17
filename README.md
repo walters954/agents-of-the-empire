@@ -25,7 +25,7 @@ npm test                                        # Claude API loop and both CLI c
 
 ### Watch a match live
 
-Start the viewer first, then run a match in another terminal. The viewer finds the running match on its own, shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
+Start the viewer first, then run a match in another terminal. The viewer finds the running match on its own, shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Orders a player sent show in amber, and "What A saw this turn" opens the exact fogged view that commander was given. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
 
 ```bash
 npm run view                                    # terminal 1, then open http://localhost:5173

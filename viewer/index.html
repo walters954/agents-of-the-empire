@@ -23,6 +23,9 @@
   .live.on { display: inline-block; animation: pulse 1.5s infinite; }
   @keyframes pulse { 50% { opacity: 0.5; } }
   .cost { color: var(--muted); font-size: 12px; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
+  pre.obs { white-space: pre-wrap; font-size: 12px; line-height: 1.35; background: #10131a; padding: 8px; border-radius: 4px; max-height: 420px; overflow: auto; }
+  .order { color: #fbbf24; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -48,7 +51,13 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-let replay, i = 0, timer = null, poll = null;
+let replay, i = 0, timer = null, poll = null, obsOpen = false;
+// Orders appear in the observation as quoted lines under the ORDERS heading.
+const orders = (obs) => {
+  const at = obs.indexOf("ORDERS FROM YOUR HUMAN PLAYER");
+  if (at < 0) return [];
+  return obs.slice(at).split("\n").slice(1).map((l) => l.match(/^- "(.*)"$/)?.[1]).filter(Boolean);
+};
 const usd = (n) => (n == null ? "" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 
 async function loadList() {
@@ -109,7 +118,9 @@ function show(n) {
     ${r.usage?.costUsd != null ? `<span class="cost"> · ${usd(r.usage.costUsd)}${r.usage.costSource === "estimated" ? " est" : ""}</span>` : ""}
     ${r.thoughts.map((t) => `<div class="thought">${esc(t)}</div>`).join("")}
     ${r.actions.filter((a) => a.tool !== "end_turn").map((a) => `<div class="act ${a.result.startsWith("error") ? "err" : ""}">${esc(a.tool)} ${esc(JSON.stringify(a.input))} → ${esc(a.result)}</div>`).join("")}
+    ${orders(f.observation).map((o) => `<div class="order">Order from player: ${esc(o)}</div>`).join("")}
     ${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}
+    <details id="obs" ${obsOpen ? "open" : ""}><summary>What ${esc(f.player)} saw this turn (fog applied)</summary><pre class="obs">${esc(f.observation)}</pre></details>
     ${f.state.players[f.player].plan ? `<div class="muted">Plan: ${esc(f.state.players[f.player].plan)}</div>` : ""}`;
   $("score").innerHTML = ["A", "B"].map((p) => {
     const units = f.state.units.filter((u) => u.owner === p);
@@ -140,6 +151,7 @@ function draw(st) {
 }
 function bar(g, x, y, cell, frac) { g.fillStyle = "#111"; g.fillRect(x + 6, y + cell - 7, cell - 12, 3); g.fillStyle = "#22c55e"; g.fillRect(x + 6, y + cell - 7, (cell - 12) * frac, 3); }
 
+document.addEventListener("toggle", (e) => { if (e.target.id === "obs") obsOpen = e.target.open; }, true);
 $("prev").onclick = () => show(i - 1);
 $("next").onclick = () => show(i + 1);
 $("slider").oninput = (e) => show(Number(e.target.value));
