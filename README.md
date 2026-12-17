@@ -37,7 +37,7 @@ npm run view                                    # terminal 1, then open http://l
 npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
 ```
 
-To get a stable address instead of a port, `npm run view:named` serves the viewer at https://prompt-commanders.localhost through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
+To get a stable address instead of a port, `npm run view:named` serves the viewer at prompt-commanders.localhost (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
 
 Each running match writes its own file in `replays/live/` after every turn, so several can run at once. Finished ones stay listed for 30 minutes. A match with no update for 2 minutes shows as stopped. Space plays and pauses, the arrow keys step, and Home and End jump to the first and last move. Playback has three speeds, and the board outlines the tiles the current player moved to or built on. Model matches are slow enough to watch without `--delay`.
 
