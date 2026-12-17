@@ -6,9 +6,10 @@
     "match": "tsx src/match.ts",
     "view": "node viewer/serve.mjs",
     "typecheck": "tsc -p .",
-    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts",
+    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts && tsx src/cpu.test.ts",
     "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
-    "match:cli": "tsx src/match.ts matches/claude-vs-codex.json"
+    "match:cli": "tsx src/match.ts matches/claude-vs-codex.json",
+    "compare": "tsx src/compare.ts"
   },
   "license": "AGPL-3.0-only",
   "dependencies": {

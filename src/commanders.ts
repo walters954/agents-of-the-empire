@@ -7,6 +7,7 @@ import { TOOLS } from "./tools.ts";
 import { dist } from "./sim.ts";
 import type { View } from "./observe.ts";
 import { CliCommander } from "./cli-commander.ts";
+import { CpuCommander, type CpuLevel } from "./cpu.ts";
 import { withCost, type Usage } from "./pricing.ts";
 
 export interface ActionLog {
@@ -38,10 +39,15 @@ export interface CommanderConfig {
   /** A ready-made commander profile (see presets.ts). */
   preset?: import("./presets.ts").PresetName;
   /**
-   * mock = scripted, no model calls. anthropic = Anthropic API key. gateway = Vercel AI Gateway.
+   * cpu = rule-based computer player (pick a level). mock = the original two scripted test bots.
+   * anthropic = Anthropic API key. gateway = Vercel AI Gateway.
    * claude-cli / codex-cli = the Claude Code or Codex CLI you're signed in to (local testing on your plan).
    */
-  backend: "mock" | "anthropic" | "gateway" | "claude-cli" | "codex-cli";
+  backend: "cpu" | "mock" | "anthropic" | "gateway" | "claude-cli" | "codex-cli";
+  /** For the cpu backend: easy, medium or hard. */
+  level?: CpuLevel;
+  /** Seeds the computer player's small random choices. Set per match by the runner. */
+  seed?: number;
   /** e.g. claude-sonnet-5-5 (anthropic), anthropic/claude-sonnet-5.5 (gateway), sonnet (claude-cli). Codex: leave out for its default. */
   model?: string;
   effort?: "low" | "medium" | "high";
@@ -52,6 +58,7 @@ export interface CommanderConfig {
 /** `clientOptions` is passed to the Anthropic client (tests use it to inject a fake fetch). */
 export function makeCommander(cfg: CommanderConfig, clientOptions: ConstructorParameters<typeof Anthropic>[0] = {}): Commander {
   if (cfg.backend === "mock") return new ScriptedCommander(cfg);
+  if (cfg.backend === "cpu") return new CpuCommander(cfg);
   if (cfg.backend === "claude-cli" || cfg.backend === "codex-cli") return new CliCommander(cfg);
   return new ClaudeCommander(cfg, clientOptions);
 }

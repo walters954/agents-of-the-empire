@@ -14,6 +14,9 @@
   .card { background: var(--panel); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
   .A { color: var(--a); } .B { color: var(--b); }
   .muted { color: var(--muted); }
+  .seat { display: inline-block; border-radius: 4px; padding: 0 6px; margin-left: 6px; font-size: 11px; font-weight: 600; vertical-align: 1px; }
+  .seat.ai { background: #7c3aed; color: #fff; }
+  .seat.computer { background: #475569; color: #fff; }
   .thought { white-space: pre-wrap; margin: 4px 0; }
   .act { font-family: ui-monospace, monospace; font-size: 12px; }
   .err { color: #fbbf24; }
@@ -97,9 +100,17 @@ async function load(name) {
     }, 1000);
   } else $("live").classList.remove("on");
 }
+/** Is this seat an AI model or the computer? Older replays have no seats field, so read the label. */
+function seatOf(p) {
+  const s = replay.seats?.[p];
+  if (s) return s;
+  const label = replay.commanders[p] || "";
+  return /\[(mock|cpu)/.test(label) ? { type: "computer", text: "scripted" } : { type: "ai", text: label.match(/\[(.*)\]/)?.[1] || "model" };
+}
+const seatBadge = (p) => { const s = seatOf(p); return `<span class="seat ${s.type}" title="${esc(s.text)}">${s.type === "ai" ? "AI" : "Computer"}: ${esc(s.text)}</span>`; };
 function render(n) {
   $("slider").max = Math.max(0, replay.frames.length - 1);
-  $("who").innerHTML = `<div class="A">A: ${esc(replay.commanders.A)}</div><div class="B">B: ${esc(replay.commanders.B)}</div>
+  $("who").innerHTML = `<div class="A">A: ${esc(replay.commanders.A)}${seatBadge("A")}</div><div class="B">B: ${esc(replay.commanders.B)}${seatBadge("B")}</div>
     <div class="muted">${replay.finished === false ? "Match in progress" : `Result: ${replay.winner === "draw" ? "draw" : esc(replay.winner) + " wins"} (${esc(replay.winReason)})`}</div>
     ${["A", "B"].map((p) => replay.usage?.[p]?.costUsd != null ? `<div class="cost"><span class="${p}">${p}</span> cost so far ${usd(replay.usage[p].costUsd)}</div>` : "").join("")}`;
   $("prompts").innerHTML = ["A", "B"].map((p) => `<p class="${p}">${p}${replay.presets?.[p] ? ` (${esc(replay.presets[p])})` : ""}: <span class="muted">${esc(replay.prompts[p] || "(none)")}</span></p>`).join("");

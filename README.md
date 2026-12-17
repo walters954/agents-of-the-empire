@@ -7,7 +7,8 @@ Status: proof of concept, started 2026-12-17. Expect everything to change.
 ## What runs today
 
 - A headless, deterministic 10x10 grid sim: HQs, workers, soldiers, barracks, ore, walls, fog of war.
-- Commanders that play it through tool calls: Claude through the Anthropic API or Vercel AI Gateway, or a scripted mock (no key needed).
+- Commanders that play it through tool calls: Claude through the Anthropic API or Vercel AI Gateway, Claude Code or Codex on your own plan, or a rule-based computer player at three levels (no key needed).
+- A round-robin comparison that ranks commanders against each other, AI or computer.
 - Mid-match human orders that cost command points (+1 per turn, max 3, 1 per order).
 - A turn log in the terminal (each commander's reasoning and every action) and a replay file.
 - A small web viewer to step through a replay.
@@ -19,6 +20,8 @@ Needs Node 22+.
 ```bash
 npm install
 npm run match                                   # scripted vs scripted, no key needed
+npm run match -- matches/cpu-vs-cpu.json        # Hard computer vs Medium computer
+npm run compare -- cpu:easy cpu:medium cpu:hard # rank the computer levels
 npm run view                                    # open http://localhost:5173 to watch the replay
 npm test                                        # Claude API loop and both CLI commanders against stand-ins (no sign-in, no cost)
 ```
@@ -57,6 +60,48 @@ Pick a ready-made personality instead of writing one:
 | `flanker` | Raids workers from the side instead of hitting the front |
 
 Use `"preset": "flanker"` in a match file, or `--a-preset flanker` / `--b-preset cautious` on the command line. A `prompt` written next to a preset is added after it, so you can tweak one. The scripted bot can't read prompts, so for `mock` commanders a preset only picks the closer of its two scripted styles. Presets matter for the model backends.
+
+### Computer opponents
+
+The game has built-in computer players, like the CPU in a normal strategy game. They follow fixed rules, make no model calls and cost nothing. They see exactly what an AI commander sees (the same fog and the same tools), so beating one says something about the AI.
+
+| Level | Plays like |
+|---|---|
+| `easy` | Two workers, sends soldiers in one at a time, slips up now and then |
+| `medium` | Four workers, one barracks, attacks once it has a group of three |
+| `hard` | Medium's timing plus a second barracks, workers on the safe ore, HQ defence, focused fire, and it doesn't pull back once it attacks |
+
+Use `"backend": "cpu", "level": "hard"` in a match file, or `--a-cpu hard` / `--b-cpu easy` on the command line. `--seed N` changes the computer's small choices, so different seeds give different games and the same seed replays the same game. A computer player follows simple orders ("hold", "defend", "attack", "push") and keeps following the last one until you send another.
+
+The viewer labels every seat as **AI** (which model, through which backend) or **Computer** (which level), so you always know what you're watching.
+
+The older `mock` backend is still there as two test bots (`rusher` and `economist`).
+
+### Compare commanders
+
+Plays every entrant against every other one, swapping seats each game, and prints a table:
+
+```bash
+npm run compare -- cpu:easy cpu:medium cpu:hard mock:economist --games 10
+```
+
+```text
+Entrant         Type      Played  W-L-D     Win %   HQ kills  Avg margin  Cost
+cpu:hard        Computer  30      26-4-0    87%     22        +107        free
+cpu:medium      Computer  30      23-7-0    77%     23        +111        free
+mock:economist  Computer  30      11-19-0   37%     11        -16         free
+cpu:easy        Computer  30      0-30-0    0%      0         -202        free
+```
+
+It also prints a head-to-head grid and saves everything to `results/`. Add `--save-replays` to keep each game for the viewer, and `--turns N` to shorten games.
+
+Entrants are `cpu:easy|medium|hard`, `mock:rusher|economist`, or an AI backend with an optional model and preset: `claude-cli:sonnet`, `codex-cli`, `anthropic:claude-haiku-5-5@cautious`, `gateway`. AI entrants make a model call every turn, which uses your plan or costs money, so a comparison with one only runs when you add `--confirm`. Without it, it tells you how many matches it would play and stops. To see how Claude does against each computer level:
+
+```bash
+npm run compare -- claude-cli:sonnet cpu:easy cpu:medium cpu:hard --games 2 --confirm
+```
+
+That's 12 matches, 6 of them with Claude playing, so try `--turns 20` first.
 
 ### On your own Claude and ChatGPT plans (local testing)
 
@@ -104,7 +149,7 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 
 ## Match configs
 
-`matches/*.json` sets each side's name, prompt or preset, backend (`mock`, `anthropic`, `gateway`, `claude-cli`, `codex-cli`), model, effort, and timed human orders:
+`matches/*.json` sets each side's name, prompt or preset, backend (`cpu` with a `level`, `mock`, `anthropic`, `gateway`, `claude-cli`, `codex-cli`), model, effort, and timed human orders:
 
 ```json
 { "turn": 10, "player": "A", "text": "Send two soldiers to guard the center ore." }
@@ -120,6 +165,8 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `src/tools.ts` | The commander tool list |
 | `src/commanders.ts` | Claude API commander (manual tool loop) and scripted commanders |
 | `src/presets.ts` | Ready-made commander profiles |
+| `src/cpu.ts` | Rule-based computer players (easy, medium, hard) |
+| `src/compare.ts` | Round-robin comparison and standings table |
 | `src/cli-commander.ts` | Claude Code CLI and Codex CLI commanders (one call per turn, JSON moves) |
 | `src/match.ts` | Match runner, CLI and replay writer |
 | `viewer/` | Replay viewer and its tiny server |

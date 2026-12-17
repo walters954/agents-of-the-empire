@@ -1,0 +1,8 @@
+{
+  "title": "Computer vs computer: Hard against Medium (free, no model calls)",
+  "maxTurns": 40,
+  "commanders": {
+    "A": { "name": "Hard computer", "backend": "cpu", "level": "hard", "prompt": "" },
+    "B": { "name": "Medium computer", "backend": "cpu", "level": "medium", "prompt": "" }
+  }
+}

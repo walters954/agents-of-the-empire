@@ -1,0 +1,14 @@
+{
+  "title": "Claude Code against the Hard computer (runs on your Claude plan)",
+  "maxTurns": 30,
+  "commanders": {
+    "A": {
+      "name": "Claude",
+      "backend": "claude-cli",
+      "model": "sonnet",
+      "effort": "low",
+      "prompt": "Balanced and adaptable. Grow to four workers, build a barracks, then push the enemy HQ with soldiers once you have three. Protect your workers."
+    },
+    "B": { "name": "Hard computer", "backend": "cpu", "level": "hard", "prompt": "" }
+  }
+}

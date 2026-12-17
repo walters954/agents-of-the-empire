@@ -12,11 +12,14 @@ import { makeCommander, type CommanderConfig, type TurnRecord } from "./commande
 import { toAction } from "./tools.ts";
 import { CostTally, formatUsd } from "./pricing.ts";
 import { applyPreset, PRESETS, type PresetName } from "./presets.ts";
+import { CPU_LEVELS, type CpuLevel } from "./cpu.ts";
 
 export interface MatchConfig {
   title?: string;
   maxTurns?: number;
   commanders: Record<PlayerId, CommanderConfig>;
+  /** Varies the computer players' small choices between games. Same seed, same match. */
+  seed?: number;
   /** Mid-match orders from the human players. Each costs command points. */
   orders?: { turn: number; player: PlayerId; text: string }[];
 }
@@ -42,11 +45,31 @@ export interface MatchOptions {
 
 export type Replay = Awaited<ReturnType<typeof runMatch>>;
 
+/** Who is playing a seat, in plain words: an AI (which model, through what) or the computer (which level). */
+export function describeSeat(cfg: CommanderConfig): { type: "ai" | "computer"; text: string } {
+  switch (cfg.backend) {
+    case "cpu":
+      return { type: "computer", text: `${CPU_LEVELS[cfg.level ?? "medium"].title} (rule-based)` };
+    case "mock":
+      return { type: "computer", text: `Test bot (${cfg.style ?? "economist"})` };
+    case "claude-cli":
+      return { type: "ai", text: `Claude Code${cfg.model ? ` (${cfg.model})` : ""}` };
+    case "codex-cli":
+      return { type: "ai", text: `Codex${cfg.model ? ` (${cfg.model})` : ""}` };
+    case "anthropic":
+      return { type: "ai", text: `Anthropic API (${cfg.model ?? "claude-sonnet-5-5"})` };
+    case "gateway":
+      return { type: "ai", text: `AI Gateway (${cfg.model ?? "anthropic/claude-sonnet-5.5"})` };
+  }
+}
+
 export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
   const say = (s: string) => !opts.quiet && console.log(s);
   const maxTurns = cfg.maxTurns ?? RULES.maxTurns;
   const s: GameState = newGame();
-  const players = { A: applyPreset(cfg.commanders.A), B: applyPreset(cfg.commanders.B) };
+  const seat = (p: PlayerId) => ({ ...applyPreset(cfg.commanders[p]), seed: (cfg.seed ?? 0) * 2 + (p === "A" ? 0 : 1) });
+  const players = { A: seat("A"), B: seat("B") };
+  const seats = { A: describeSeat(players.A), B: describeSeat(players.B) };
   const commanders = { A: makeCommander(players.A, opts.clientOptions), B: makeCommander(players.B, opts.clientOptions) };
   const lastSeen: Record<PlayerId, number> = { A: 0, B: 0 };
   const frames: Frame[] = [];
@@ -58,6 +81,10 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
     commanders: { A: commanders.A.label, B: commanders.B.label },
     prompts: { A: players.A.prompt, B: players.B.prompt },
     presets: { A: players.A.preset ?? null, B: players.B.preset ?? null },
+    seats,
+    seed: cfg.seed ?? 0,
+    scores: null as { A: number; B: number } | null,
+    rounds: 0,
     finished: false,
     winner: s.winner as GameState["winner"],
     winReason: s.winReason as GameState["winReason"],
@@ -66,7 +93,8 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
   };
 
   say(`\n=== ${cfg.title ?? "Match"} ===`);
-  say(`A: ${commanders.A.label}\nB: ${commanders.B.label}\n`);
+  const who = (p: PlayerId) => `${seats[p].type === "ai" ? "AI" : "Computer"}, ${seats[p].text}`;
+  say(`A: ${commanders.A.label} (${who("A")})\nB: ${commanders.B.label} (${who("B")})\n`);
 
   for (; s.turn <= maxTurns && !s.winner; s.turn++) {
     // Alternate who goes first each round so neither side always moves first.
@@ -146,6 +174,8 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
   replay.finished = true;
   replay.winner = s.winner;
   replay.winReason = s.winReason;
+  replay.scores = { A: score(s, "A"), B: score(s, "B") };
+  replay.rounds = s.turn;
   replay.usage = { A: usage.A.toJSON(), B: usage.B.toJSON() };
   opts.onFrame?.(replay);
   return replay;
@@ -166,6 +196,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (arg("--a-backend")) cfg.commanders.A.backend = arg("--a-backend") as CommanderConfig["backend"];
   if (arg("--b-backend")) cfg.commanders.B.backend = arg("--b-backend") as CommanderConfig["backend"];
   if (arg("--turns")) cfg.maxTurns = Number(arg("--turns"));
+  if (arg("--seed")) cfg.seed = Number(arg("--seed"));
+  for (const p of ["A", "B"] as const) {
+    const level = arg(`--${p.toLowerCase()}-cpu`);
+    if (!level) continue;
+    if (!(level in CPU_LEVELS)) {
+      console.error(`Unknown computer level "${level}". Pick one of: ${Object.keys(CPU_LEVELS).join(", ")}`);
+      process.exit(1);
+    }
+    cfg.commanders[p] = { ...cfg.commanders[p], backend: "cpu", level: level as CpuLevel, name: `${CPU_LEVELS[level as CpuLevel].title} computer` };
+  }
   for (const p of ["A", "B"] as const) {
     const preset = arg(`--${p.toLowerCase()}-preset`);
     if (!preset) continue;
