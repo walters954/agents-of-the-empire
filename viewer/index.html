@@ -55,6 +55,7 @@
     <option value="">Spectator</option><option value="A">Commander A</option><option value="B">Commander B</option>
   </select></label>
   <button id="prev" title="Previous (←)">◀</button><button id="play" title="Play / pause (space)">Play</button><button id="next" title="Next (→)">▶</button>
+  <label class="muted" title="Animate moves, attacks and deaths"><input type="checkbox" id="anim" /> Animate</label>
   <select id="speed" title="Playback speed"><option value="1200">Slow</option><option value="600" selected>Normal</option><option value="250">Fast</option></select>
   <input id="slider" type="range" min="0" value="0" />
   <span id="pos" class="muted"></span>
@@ -67,7 +68,7 @@
     <canvas id="board" width="560" height="560"></canvas>
     <div class="legend">
       <span style="--c:#3b82f6">A</span><span style="--c:#ef4444">B</span>
-      <span style="--c:#9ca3af;--r:50%">worker</span><span style="--c:#9ca3af">square = HQ / barracks</span><span style="--c:#9ca3af;--r:0">triangle = soldier</span>
+      <span style="--c:#9ca3af;--r:50%">circle = worker</span><span style="--c:#9ca3af">square = HQ / barracks</span><span style="--c:#9ca3af;--r:0">triangle = soldier</span>
       <span style="--c:#eab308;--r:50%">ore</span><span style="--c:#4b5563">wall</span><span style="--c:transparent;outline:2px solid #fbbf24">moved / built this turn</span>
     </div>
     <div class="card" id="score"></div>
@@ -83,6 +84,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+let animate = localStorage.getItem("animate") !== "0", prevShown = -1, raf = 0;
 let replay, current = null, i = 0, timer = null, poll = null, obsOpen = false, finishedAt = 0, list = { live: [], saved: [] };
 // Follow live matches: on unless you turned it off (remembered in this browser).
 let follow = localStorage.getItem("follow") !== "0";
@@ -226,7 +228,11 @@ function show(n) {
   const f = replay.frames[i];
   $("slider").value = pos;
   $("pos").textContent = pov ? `${pov}'s turn ${pos + 1} / ${list.length}` : `move ${i + 1} / ${replay.frames.length}`;
-  draw(f.state, f);
+  // One step forward animates from the previous frame; anything else (jumps, steps back) draws at once.
+  const prevFrame = replay.frames[i - 1];
+  if (animate && prevShown === i - 1 && prevFrame) play(prevFrame.state, f);
+  else { cancelAnimationFrame(raf); draw(f.state, f); }
+  prevShown = i;
   const r = f.record;
   $("turn").innerHTML = `<b>Round ${f.turn}, <span class="${f.player}">${f.player}</span></b>
     <span class="muted"> ore ${f.state.players[f.player].ore}, command points ${f.state.players[f.player].cp}</span>
@@ -246,46 +252,141 @@ function show(n) {
     return ` &nbsp; <span class="${foe}">${foe}</span> in sight: ${seen.filter((u) => u.kind === "worker").length} workers, ${seen.filter((u) => u.kind === "soldier").length} soldiers`;
   })() : "");
 }
-function draw(st, frame) {
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const TEAM = { A: "#3b82f6", B: "#ef4444" }, TEAM_DARK = { A: "#1d4ed8", B: "#b91c1c" };
+/** Animates from the state before a turn to the state after it. */
+function play(before, frame) {
+  cancelAnimationFrame(raf);
+  const ms = Math.min(700, Math.max(250, Number($("speed").value) * 0.8)), t0 = performance.now();
+  const tick = (now) => {
+    const t = Math.min(1, (now - t0) / ms);
+    draw(frame.state, frame, { before, t });
+    if (t < 1) raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+}
+/** Draws a state. With anim = { before, t }, units slide from where they were, hits flash, and the dead fade out. */
+function draw(st, frame, anim) {
   const c = $("board"), g = c.getContext("2d"), n = replay.rules.width, cell = c.width / n;
   g.clearRect(0, 0, c.width, c.height);
   if (!st) return;
-  // In a commander's view, hide enemies outside its sight and darken the tiles it can't see.
   const vis = pov ? sight(st, pov) : null;
   const seen = (x) => !vis || x.owner === pov || vis.has(`${x.x},${x.y}`);
-  st = { ...st, units: st.units.filter(seen), buildings: st.buildings.filter(seen) };
-  g.strokeStyle = "#2c3240";
-  for (let k = 0; k <= n; k++) { g.beginPath(); g.moveTo(k * cell, 0); g.lineTo(k * cell, c.height); g.moveTo(0, k * cell); g.lineTo(c.width, k * cell); g.stroke(); }
-  const color = (o) => (o === "A" ? "#3b82f6" : "#ef4444");
-  for (const w of st.walls) { g.fillStyle = "#4b5563"; g.fillRect(w.x * cell + 2, w.y * cell + 2, cell - 4, cell - 4); }
-  for (const o of st.ore) { g.fillStyle = "#eab308"; g.beginPath(); g.arc(o.x * cell + cell / 2, o.y * cell + cell / 2, cell * 0.18, 0, 7); g.fill();
-    if (!vis || vis.has(`${o.x},${o.y}`)) { g.fillStyle = "#a3a3a3"; g.font = "10px sans-serif"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 12); } }
-  for (const b of st.buildings) {
-    g.fillStyle = color(b.owner); g.fillRect(b.x * cell + 6, b.y * cell + 6, cell - 12, cell - 12);
-    g.fillStyle = "#fff"; g.font = "bold 13px sans-serif"; g.fillText(b.kind === "hq" ? "HQ" : "BK", b.x * cell + cell / 2 - 10, b.y * cell + cell / 2 + 5);
+  const t = anim ? anim.t : 1, e = ease(t);
+  const before = anim?.before;
+  const old = new Map([...(before?.units ?? []), ...(before?.buildings ?? [])].map((x) => [x.id, x]));
+  const now = new Map([...st.units, ...st.buildings].map((x) => [x.id, x]));
+  const px = (x) => x * cell + cell / 2;
+
+  // Ground: checkerboard tiles and grid.
+  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) { g.fillStyle = (x + y) % 2 ? "#1c2130" : "#1f2534"; g.fillRect(x * cell, y * cell, cell, cell); }
+  for (const w of st.walls) {
+    g.fillStyle = "#3f4756"; roundRect(g, w.x * cell + 3, w.y * cell + 3, cell - 6, cell - 6, 6); g.fill();
+    g.fillStyle = "#4b5563"; roundRect(g, w.x * cell + 3, w.y * cell + 3, cell - 6, cell - 12, 6); g.fill();
+  }
+  for (const o of st.ore) {
+    const r = cell * (o.amount > 0 ? 0.14 + 0.08 * Math.min(1, o.amount / 30) : 0.08);
+    g.save(); g.translate(px(o.x), px(o.y)); g.rotate(Math.PI / 4);
+    g.shadowColor = "#eab308"; g.shadowBlur = o.amount > 0 ? 10 : 0;
+    g.fillStyle = o.amount > 0 ? "#eab308" : "#57534e"; g.fillRect(-r, -r, r * 2, r * 2); g.restore();
+    if (!vis || vis.has(`${o.x},${o.y}`)) { g.fillStyle = "#a3a3a3"; g.font = "10px system-ui"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 12); }
+  }
+
+  // Buildings.
+  for (const b of st.buildings.filter(seen)) {
+    const fresh = before && !old.has(b.id);
+    g.globalAlpha = fresh ? e : 1;
+    const hit = before && old.get(b.id) && old.get(b.id).hp > b.hp;
+    const shake = hit && t < 0.6 ? Math.sin(t * 60) * 2 * (1 - t) : 0;
+    g.shadowColor = TEAM[b.owner]; g.shadowBlur = 12;
+    g.fillStyle = TEAM_DARK[b.owner]; roundRect(g, b.x * cell + 5 + shake, b.y * cell + 5, cell - 10, cell - 10, 6); g.fill();
+    g.shadowBlur = 0;
+    g.fillStyle = TEAM[b.owner]; roundRect(g, b.x * cell + 8 + shake, b.y * cell + 8, cell - 16, cell - 18, 4); g.fill();
+    g.fillStyle = "#fff"; g.font = "bold 13px system-ui"; g.textAlign = "center";
+    g.fillText(b.kind === "hq" ? "HQ" : "BK", px(b.x) + shake, px(b.y) + 3); g.textAlign = "start";
     bar(g, b.x * cell, b.y * cell, cell, b.hp / replay.rules.buildings[b.kind].hp);
+    g.globalAlpha = 1;
   }
-  for (const u of st.units) {
-    g.fillStyle = color(u.owner); g.beginPath();
-    if (u.kind === "worker") g.arc(u.x * cell + cell / 2, u.y * cell + cell / 2, cell * 0.25, 0, 7);
-    else { g.moveTo(u.x * cell + cell / 2, u.y * cell + 8); g.lineTo(u.x * cell + cell - 8, u.y * cell + cell - 10); g.lineTo(u.x * cell + 8, u.y * cell + cell - 10); }
-    g.fill();
-    bar(g, u.x * cell, u.y * cell, cell, u.hp / replay.rules.units[u.kind].hp);
+
+  // Units: slide from the old tile to the new one.
+  for (const u of st.units.filter(seen)) {
+    const was = old.get(u.id);
+    const x = was ? was.x + (u.x - was.x) * e : u.x, y = was ? was.y + (u.y - was.y) * e : u.y;
+    const hop = was && (was.x !== u.x || was.y !== u.y) ? Math.sin(e * Math.PI) * cell * 0.12 : 0;
+    g.globalAlpha = before && !was ? e : 1;
+    unit(g, u.kind, u.owner, x * cell, y * cell - hop, cell, before && was && was.hp > u.hp && t < 0.5);
+    bar(g, x * cell, y * cell - hop, cell, u.hp / replay.rules.units[u.kind].hp);
+    g.globalAlpha = 1;
   }
+
+  if (before) {
+    // Attacks: a strike from the attacker to its target, then the damage number floats up.
+    for (const a of frame.record.actions) {
+      if (a.tool !== "attack" || !a.result.startsWith("ok")) continue;
+      const from = now.get(a.input.unit_id) ?? old.get(a.input.unit_id), to = old.get(a.input.target_id) ?? now.get(a.input.target_id);
+      if (!from || !to || !seen(from) || !(seen(to) || !vis)) continue;
+      const k = Math.min(1, t / 0.45);
+      if (t < 0.7) {
+        g.strokeStyle = TEAM[from.owner]; g.lineWidth = 3; g.globalAlpha = 1 - t / 0.7;
+        g.beginPath(); g.moveTo(px(from.x), px(from.y)); g.lineTo(px(from.x) + (px(to.x) - px(from.x)) * k, px(from.y) + (px(to.y) - px(from.y)) * k); g.stroke();
+        g.globalAlpha = 1; g.lineWidth = 1;
+      }
+      const dmg = (old.get(to.id)?.hp ?? 0) - (now.get(to.id)?.hp ?? 0);
+      if (dmg > 0 && t > 0.35) {
+        g.globalAlpha = 1 - (t - 0.35) / 0.65; g.fillStyle = "#fde047"; g.font = "bold 15px system-ui"; g.textAlign = "center";
+        g.fillText(`-${dmg}`, px(to.x), px(to.y) - cell * 0.3 - (t - 0.35) * cell * 0.6); g.textAlign = "start"; g.globalAlpha = 1;
+      }
+    }
+    // Deaths: what was there before and is gone now bursts and fades.
+    for (const [id, x] of old) {
+      if (now.has(id) || !seen(x)) continue;
+      const r = cell * (0.2 + 0.5 * e);
+      g.globalAlpha = 1 - e;
+      if ("acted" in x && x.kind in replay.rules.units) unit(g, x.kind, x.owner, x.x * cell, x.y * cell, cell, true);
+      g.strokeStyle = "#f97316"; g.lineWidth = 3; g.beginPath(); g.arc(px(x.x), px(x.y), r, 0, 7); g.stroke();
+      g.fillStyle = "#fbbf24";
+      for (let k = 0; k < 8; k++) { const ang = (k / 8) * Math.PI * 2; g.fillRect(px(x.x) + Math.cos(ang) * r - 2, px(x.y) + Math.sin(ang) * r - 2, 4, 4); }
+      g.globalAlpha = 1; g.lineWidth = 1;
+    }
+  }
+
   if (vis) fog(g, vis, n, cell);
   // Outline the tiles this turn's player moved to or built on.
   for (const a of frame?.record.actions ?? []) {
     if (a.input?.x == null || !a.result.startsWith("ok")) continue;
     const to = a.tool === "move" ? a.result.match(/now at \((\d+),\s*(\d+)\)/) : null;
     const x = to ? Number(to[1]) : a.input.x, y = to ? Number(to[2]) : a.input.y;
-    g.strokeStyle = "#fbbf24"; g.lineWidth = 2; g.strokeRect(x * cell + 2, y * cell + 2, cell - 4, cell - 4); g.lineWidth = 1;
+    g.globalAlpha = e; g.strokeStyle = "#fbbf24"; g.lineWidth = 2; g.strokeRect(x * cell + 2, y * cell + 2, cell - 4, cell - 4); g.lineWidth = 1; g.globalAlpha = 1;
+  }
+  // Final frame: a banner with the result.
+  if (replay.finished !== false && frame === replay.frames.at(-1) && replay.winner) {
+    g.globalAlpha = 0.85 * e; g.fillStyle = "#0b0d12"; g.fillRect(0, c.height / 2 - 40, c.width, 80); g.globalAlpha = e;
+    g.fillStyle = replay.winner === "draw" ? "#e5e7eb" : TEAM[replay.winner]; g.font = "bold 28px system-ui"; g.textAlign = "center";
+    const who = replay.winner === "draw" ? "Draw" : `${(replay.commanders[replay.winner] || replay.winner).replace(/ \[.*\]$/, "")} wins`;
+    g.fillText(who, c.width / 2, c.height / 2 + 2);
+    g.fillStyle = "#9ca3af"; g.font = "14px system-ui"; g.fillText(replay.winReason ?? "", c.width / 2, c.height / 2 + 26);
+    g.textAlign = "start"; g.globalAlpha = 1;
   }
 }
+function unit(g, kind, owner, x, y, cell, flash) {
+  const cx = x + cell / 2, cy = y + cell / 2;
+  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(cx, y + cell - 9, cell * 0.24, cell * 0.07, 0, 0, 7); g.fill();
+  g.fillStyle = flash ? "#fff" : TEAM[owner]; g.strokeStyle = TEAM_DARK[owner]; g.lineWidth = 2;
+  g.beginPath();
+  if (kind === "worker") g.arc(cx, cy, cell * 0.22, 0, 7);
+  else { g.moveTo(cx, y + 8); g.lineTo(x + cell - 9, y + cell - 12); g.lineTo(x + 9, y + cell - 12); g.closePath(); }
+  g.fill(); g.stroke(); g.lineWidth = 1;
+  if (kind === "worker") { g.fillStyle = "rgba(255,255,255,0.8)"; g.fillRect(cx - 3, cy - 3, 6, 6); }
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function fog(g, vis, n, cell) {
   g.fillStyle = "rgba(5, 7, 12, 0.62)";
   for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (!vis.has(`${x},${y}`)) g.fillRect(x * cell, y * cell, cell, cell);
 }
-function bar(g, x, y, cell, frac) { g.fillStyle = "#111"; g.fillRect(x + 6, y + cell - 7, cell - 12, 3); g.fillStyle = "#22c55e"; g.fillRect(x + 6, y + cell - 7, (cell - 12) * frac, 3); }
+function bar(g, x, y, cell, frac) {
+  g.fillStyle = "#0b0d12"; g.fillRect(x + 6, y + cell - 7, cell - 12, 4);
+  g.fillStyle = frac > 0.6 ? "#22c55e" : frac > 0.3 ? "#eab308" : "#ef4444"; g.fillRect(x + 6, y + cell - 7, (cell - 12) * Math.max(0, frac), 4);
+}
 
 document.addEventListener("toggle", (e) => { if (e.target.id === "obs") obsOpen = e.target.open; }, true);
 const step = (d) => { const list = visibleFrames(), k = list.indexOf(i); show(list[Math.max(0, Math.min(list.length - 1, k + d))] ?? 0); };
@@ -300,6 +401,8 @@ $("pov").onchange = (e) => {
   render(i);
 };
 $("file").onchange = (e) => load(e.target.value, { manual: true });
+$("anim").checked = animate;
+$("anim").onchange = (e) => { animate = e.target.checked; localStorage.setItem("animate", animate ? "1" : "0"); };
 $("follow").onchange = (e) => { setFollow(e.target.checked); if (follow) refreshList(); };
 function stopPlay() { if (timer) { clearInterval(timer); timer = null; } $("play").textContent = "Play"; }
 function startPlay() {
