@@ -29,12 +29,16 @@
   details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
   pre.obs { white-space: pre-wrap; font-size: 12px; line-height: 1.35; background: #10131a; padding: 8px; border-radius: 4px; max-height: 420px; overflow: auto; }
   .order { color: #fbbf24; margin: 4px 0; }
+  .povnote { font-size: 12px; margin-top: 4px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Prompt Commanders</h1>
   <select id="file"></select>
+  <label class="muted">View <select id="pov" title="Spectator sees everything. A commander's view shows only what that commander could see, and only its own turns.">
+    <option value="">Spectator</option><option value="A">Commander A</option><option value="B">Commander B</option>
+  </select></label>
   <button id="prev">◀</button><button id="play">Play</button><button id="next">▶</button>
   <input id="slider" type="range" min="0" value="0" />
   <span id="pos" class="muted"></span>
@@ -55,6 +59,17 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 let replay, i = 0, timer = null, poll = null, obsOpen = false;
+// Point of view: "" is the spectator, "A" or "B" is that commander's own view. Kept in the address bar (#pov=A).
+let pov = new URLSearchParams(location.hash.slice(1)).get("pov") || "";
+/** Frames this view can step through: every move for the spectator, only its own turns for a commander. */
+const visibleFrames = () => replay.frames.map((f, k) => k).filter((k) => !pov || replay.frames[k].player === pov);
+/** Tiles a player sees, the same rule the game uses: everything within visionRadius of its units and buildings. */
+function sight(st, p) {
+  const r = replay.rules.visionRadius ?? 3, vis = new Set();
+  for (const e of [...st.units, ...st.buildings].filter((x) => x.owner === p))
+    for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) vis.add(`${e.x + dx},${e.y + dy}`);
+  return vis;
+}
 // Orders appear in the observation as quoted lines under the ORDERS heading.
 const orders = (obs) => {
   const at = obs.indexOf("ORDERS FROM YOUR HUMAN PLAYER");
@@ -90,7 +105,7 @@ async function load(name) {
     poll = setInterval(async () => {
       const next = await fetchReplay(name).catch(() => null);
       if (!next || (next.frames.length === replay.frames.length && next.finished === replay.finished)) return;
-      const following = i >= replay.frames.length - 1;
+      const following = atEnd();
       replay = next;
       render(following ? replay.frames.length - 1 : i);
       if (replay.finished !== false) {
@@ -108,20 +123,29 @@ function seatOf(p) {
   return /\[(mock|cpu)/.test(label) ? { type: "computer", text: "scripted" } : { type: "ai", text: label.match(/\[(.*)\]/)?.[1] || "model" };
 }
 const seatBadge = (p) => { const s = seatOf(p); return `<span class="seat ${s.type}" title="${esc(s.text)}">${s.type === "ai" ? "AI" : "Computer"}: ${esc(s.text)}</span>`; };
+const sides = () => (pov ? [pov] : ["A", "B"]);
 function render(n) {
-  $("slider").max = Math.max(0, replay.frames.length - 1);
+  $("slider").max = Math.max(0, visibleFrames().length - 1);
   $("who").innerHTML = `<div class="A">A: ${esc(replay.commanders.A)}${seatBadge("A")}</div><div class="B">B: ${esc(replay.commanders.B)}${seatBadge("B")}</div>
     <div class="muted">${replay.finished === false ? "Match in progress" : `Result: ${replay.winner === "draw" ? "draw" : esc(replay.winner) + " wins"} (${esc(replay.winReason)})`}</div>
-    ${["A", "B"].map((p) => replay.usage?.[p]?.costUsd != null ? `<div class="cost"><span class="${p}">${p}</span> cost so far ${usd(replay.usage[p].costUsd)}</div>` : "").join("")}`;
-  $("prompts").innerHTML = ["A", "B"].map((p) => `<p class="${p}">${p}${replay.presets?.[p] ? ` (${esc(replay.presets[p])})` : ""}: <span class="muted">${esc(replay.prompts[p] || "(none)")}</span></p>`).join("");
+    ${sides().map((p) => replay.usage?.[p]?.costUsd != null ? `<div class="cost"><span class="${p}">${p}</span> cost so far ${usd(replay.usage[p].costUsd)}</div>` : "").join("")}
+    ${pov ? `<div class="povnote muted">Playing as <span class="${pov}">${pov}</span>: you see only what ${pov} could see, and only ${pov}'s turns.</div>` : ""}`;
+  $("prompts").innerHTML = sides().map((p) => `<p class="${p}">${p}${replay.presets?.[p] ? ` (${esc(replay.presets[p])})` : ""}: <span class="muted">${esc(replay.prompts[p] || "(none)")}</span></p>`).join("");
   if (replay.frames.length) show(n);
+  else if (pov) $("turn").textContent = `Waiting for ${pov}'s first turn...`;
   else $("turn").textContent = "Waiting for the first turn...";
 }
+/** Shows frame n, or for a commander the nearest of its own turns at or before n (else the first after). */
 function show(n) {
-  i = Math.max(0, Math.min(n, replay.frames.length - 1));
+  const list = visibleFrames();
+  if (!list.length) { $("turn").textContent = `No turns for ${pov} yet.`; draw(replay.frames[0]?.state ?? null); return; }
+  n = Math.max(0, Math.min(n, replay.frames.length - 1));
+  const at = [...list].reverse().find((k) => k <= n) ?? list[0];
+  i = at;
+  const pos = list.indexOf(i);
   const f = replay.frames[i];
-  $("slider").value = i;
-  $("pos").textContent = `move ${i + 1} / ${replay.frames.length}`;
+  $("slider").value = pos;
+  $("pos").textContent = pov ? `${pov}'s turn ${pos + 1} / ${list.length}` : `move ${i + 1} / ${replay.frames.length}`;
   draw(f.state);
   const r = f.record;
   $("turn").innerHTML = `<b>Round ${f.turn}, <span class="${f.player}">${f.player}</span></b>
@@ -133,20 +157,29 @@ function show(n) {
     ${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}
     <details id="obs" ${obsOpen ? "open" : ""}><summary>What ${esc(f.player)} saw this turn (fog applied)</summary><pre class="obs">${esc(f.observation)}</pre></details>
     ${f.state.players[f.player].plan ? `<div class="muted">Plan: ${esc(f.state.players[f.player].plan)}</div>` : ""}`;
-  $("score").innerHTML = ["A", "B"].map((p) => {
+  $("score").innerHTML = sides().map((p) => {
     const units = f.state.units.filter((u) => u.owner === p);
     return `<span class="${p}">${p}</span>: ${units.filter((u) => u.kind === "worker").length} workers, ${units.filter((u) => u.kind === "soldier").length} soldiers, ${f.state.players[p].ore} ore`;
-  }).join(" &nbsp; ");
+  }).join(" &nbsp; ") + (pov ? (() => {
+    const vis = sight(f.state, pov), foe = pov === "A" ? "B" : "A";
+    const seen = f.state.units.filter((u) => u.owner === foe && vis.has(`${u.x},${u.y}`));
+    return ` &nbsp; <span class="${foe}">${foe}</span> in sight: ${seen.filter((u) => u.kind === "worker").length} workers, ${seen.filter((u) => u.kind === "soldier").length} soldiers`;
+  })() : "");
 }
 function draw(st) {
   const c = $("board"), g = c.getContext("2d"), n = replay.rules.width, cell = c.width / n;
   g.clearRect(0, 0, c.width, c.height);
+  if (!st) return;
+  // In a commander's view, hide enemies outside its sight and darken the tiles it can't see.
+  const vis = pov ? sight(st, pov) : null;
+  const seen = (x) => !vis || x.owner === pov || vis.has(`${x.x},${x.y}`);
+  st = { ...st, units: st.units.filter(seen), buildings: st.buildings.filter(seen) };
   g.strokeStyle = "#2c3240";
   for (let k = 0; k <= n; k++) { g.beginPath(); g.moveTo(k * cell, 0); g.lineTo(k * cell, c.height); g.moveTo(0, k * cell); g.lineTo(c.width, k * cell); g.stroke(); }
   const color = (o) => (o === "A" ? "#3b82f6" : "#ef4444");
   for (const w of st.walls) { g.fillStyle = "#4b5563"; g.fillRect(w.x * cell + 2, w.y * cell + 2, cell - 4, cell - 4); }
   for (const o of st.ore) { g.fillStyle = "#eab308"; g.beginPath(); g.arc(o.x * cell + cell / 2, o.y * cell + cell / 2, cell * 0.18, 0, 7); g.fill();
-    g.fillStyle = "#a3a3a3"; g.font = "10px sans-serif"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 12); }
+    if (!vis || vis.has(`${o.x},${o.y}`)) { g.fillStyle = "#a3a3a3"; g.font = "10px sans-serif"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 12); } }
   for (const b of st.buildings) {
     g.fillStyle = color(b.owner); g.fillRect(b.x * cell + 6, b.y * cell + 6, cell - 12, cell - 12);
     g.fillStyle = "#fff"; g.font = "bold 13px sans-serif"; g.fillText(b.kind === "hq" ? "HQ" : "BK", b.x * cell + cell / 2 - 10, b.y * cell + cell / 2 + 5);
@@ -159,20 +192,33 @@ function draw(st) {
     g.fill();
     bar(g, u.x * cell, u.y * cell, cell, u.hp / replay.rules.units[u.kind].hp);
   }
+  if (vis) fog(g, vis, n, cell);
+}
+function fog(g, vis, n, cell) {
+  g.fillStyle = "rgba(5, 7, 12, 0.62)";
+  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (!vis.has(`${x},${y}`)) g.fillRect(x * cell, y * cell, cell, cell);
 }
 function bar(g, x, y, cell, frac) { g.fillStyle = "#111"; g.fillRect(x + 6, y + cell - 7, cell - 12, 3); g.fillStyle = "#22c55e"; g.fillRect(x + 6, y + cell - 7, (cell - 12) * frac, 3); }
 
 document.addEventListener("toggle", (e) => { if (e.target.id === "obs") obsOpen = e.target.open; }, true);
-$("prev").onclick = () => show(i - 1);
-$("next").onclick = () => show(i + 1);
-$("slider").oninput = (e) => show(Number(e.target.value));
+const step = (d) => { const list = visibleFrames(), k = list.indexOf(i); show(list[Math.max(0, Math.min(list.length - 1, k + d))] ?? 0); };
+const atEnd = () => { const list = visibleFrames(); return i >= list[list.length - 1]; };
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("slider").oninput = (e) => show(visibleFrames()[Number(e.target.value)] ?? 0);
+$("pov").value = pov;
+$("pov").onchange = (e) => {
+  pov = e.target.value;
+  history.replaceState(null, "", pov ? `#pov=${pov}` : location.pathname);
+  render(i);
+};
 $("file").onchange = (e) => load(e.target.value);
 $("play").onclick = () => {
   if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
   $("play").textContent = "Pause";
-  timer = setInterval(() => (i >= replay.frames.length - 1 ? $("play").click() : show(i + 1)), 600);
+  timer = setInterval(() => (atEnd() ? $("play").click() : step(1)), 600);
 };
-document.onkeydown = (e) => { if (e.key === "ArrowLeft") show(i - 1); if (e.key === "ArrowRight") show(i + 1); };
+document.onkeydown = (e) => { if (e.target.tagName === "SELECT") return; if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); };
 loadList();
 </script>
 </body>

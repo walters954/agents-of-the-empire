@@ -30,6 +30,8 @@ npm test                                        # Claude API loop and both CLI c
 
 Start the viewer first, then run a match in another terminal. The viewer finds the running match on its own, shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Orders a player sent show in amber, and "What A saw this turn" opens the exact fogged view that commander was given. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
 
+The **View** menu switches between Spectator and Commander A or B. A commander's view plays the match as that side: the board shows only what it could see (everything else is in fog), the arrows step through only its own turns, and the panels show only its own reasoning, moves, orders, prompt and cost. The choice stays in the address bar, so `http://localhost:5173/#pov=A` opens straight into A's view.
+
 ```bash
 npm run view                                    # terminal 1, then open http://localhost:5173
 npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
