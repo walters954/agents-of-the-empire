@@ -37,9 +37,21 @@ npm run view                                    # terminal 1, then open http://l
 npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
 ```
 
-To get a stable address instead of a port, `npm run view:named` serves the viewer at agents-of-the-empire.localhost (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
+To get a stable address instead of a port, `npm run view:named` serves the viewer at agents-of-the-empire.localhost (and the old prompt-commanders.localhost) (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
 
 Each running match writes its own file in `replays/live/` after every turn, so several can run at once. Finished ones stay listed for 30 minutes. A match with no update for 2 minutes shows as stopped. Space plays and pauses, the arrow keys step, and Home and End jump to the first and last move. Playback has three speeds. Each step forward is animated: units slide to their new tiles, attacks strike with the damage floating up, new units fade in, destroyed units and buildings burst, and the last move shows a banner with the result (turn it off with **Animate**). The board also outlines the tiles the current player moved to or built on. Model matches are slow enough to watch without `--delay`.
+
+### Watching a match
+
+Opening a match shows an intro card with both sides, what's playing each one (AI or computer) and their prompts. While it plays:
+
+- **Battle log:** what's happening, in plain words (first contact, kills, buildings raised and lost, orders from the player, who has the bigger army). Tick "show routine" to see every unit trained too.
+- **Key moments:** the big events. Click one to jump there. They're also marked on the timeline under the board.
+- **Announcer:** key moments flash across the board as they happen.
+- **Sound:** tick Sound for effects (moves, hits, deaths, a falling building, an alarm when an HQ is hit, a fanfare at the end).
+- **End screen:** the winner, side-by-side stats (units taken down, buildings destroyed, damage, losses, biggest army, ore, orders, rejected moves, cost) and the MVP unit.
+
+Art and sound are all made for this project; see [ASSETS.md](ASSETS.md).
 
 ### Send orders during a match
 

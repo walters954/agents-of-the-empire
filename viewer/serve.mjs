@@ -7,7 +7,7 @@ import { join, normalize, extname } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const port = Number(process.env.PORT ?? 5173);
-const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript" };
+const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml" };
 const replaysDir = join(root, "replays");
 const liveDir = join(replaysDir, "live");
 

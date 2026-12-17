@@ -5,9 +5,9 @@
   "scripts": {
     "match": "tsx src/match.ts",
     "view": "node viewer/serve.mjs",
-    "view:named": "portless agents-of-the-empire node viewer/serve.mjs",
+    "view:named": "portless run --name agents-of-the-empire --name prompt-commanders node viewer/serve.mjs",
     "typecheck": "tsc -p .",
-    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts && tsx src/cpu.test.ts",
+    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts && tsx src/cpu.test.ts && tsx src/viewer.test.ts",
     "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
     "match:cli": "tsx src/match.ts matches/claude-vs-codex.json",
     "compare": "tsx src/compare.ts"
