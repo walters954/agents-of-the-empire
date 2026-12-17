@@ -55,4 +55,17 @@ assert.ok(out.games.some((g) => g.a === "cpu:easy") && out.games.some((g) => g.b
 for (const s of out.standings) assert.equal(s.wins + s.losses + s.draws, 4);
 assert.equal(out.standings.at(-1)!.entrant, "cpu:easy");
 
-console.log("cpu tests passed");
+// Live files: one per match, written whole, and kept after the match ends.
+const { liveWriter } = await import("./live.ts");
+const { mkdtempSync, readdirSync, readFileSync } = await import("node:fs");
+const dir = mkdtempSync("/tmp/pc-live-");
+const w1 = liveWriter("Game one", dir), w2 = liveWriter("Game two", dir);
+w1.write({ finished: false, frames: [1] });
+w2.write({ finished: true, frames: [1, 2] });
+assert.equal(readdirSync(dir).filter((f) => f.endsWith(".json")).length, 2);
+assert.equal(readdirSync(dir).filter((f) => f.endsWith(".tmp")).length, 0);
+assert.deepEqual(JSON.parse(readFileSync(w2.file, "utf8")).frames, [1, 2]);
+w1.discard();
+assert.equal(readdirSync(dir).length, 1);
+
+console.log("cpu tests passed (and live files)");

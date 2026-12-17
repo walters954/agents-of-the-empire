@@ -28,7 +28,7 @@ npm test                                        # Claude API loop and both CLI c
 
 ### Watch a match live
 
-Start the viewer first, then run a match in another terminal. The viewer finds the running match on its own, shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Orders a player sent show in amber, and "What A saw this turn" opens the exact fogged view that commander was given. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
+Start the viewer first, then run a match in another terminal. Every running match, comparison games included, appears under **Now playing** with its round and progress, and you can click any of them to watch. With **Follow live matches** on (the default), the viewer switches to a match as soon as it starts and, when the one you're watching ends, moves on to the next one still running. Pick a saved replay by hand and following turns off, so a new match won't pull you away. The viewer shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Orders a player sent show in amber, and "What A saw this turn" opens the exact fogged view that commander was given. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
 
 The **View** menu switches between Spectator and Commander A or B. A commander's view plays the match as that side: the board shows only what it could see (everything else is in fog), the arrows step through only its own turns, and the panels show only its own reasoning, moves, orders, prompt and cost. The choice stays in the address bar, so `http://localhost:5173/#pov=A` opens straight into A's view.
 
@@ -39,7 +39,7 @@ npm run match -- --delay 500                    # terminal 2: scripted bots are 
 
 To get a stable address instead of a port, `npm run view:named` serves the viewer at https://prompt-commanders.localhost through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
 
-A running match writes `replays/live.json` after every turn. Model matches are slow enough to watch without `--delay`.
+Each running match writes its own file in `replays/live/` after every turn, so several can run at once. Finished ones stay listed for 30 minutes. A match with no update for 2 minutes shows as stopped. Space plays and pauses, the arrow keys step, and Home and End jump to the first and last move. Playback has three speeds, and the board outlines the tiles the current player moved to or built on. Model matches are slow enough to watch without `--delay`.
 
 ### Send orders during a match
 
@@ -97,7 +97,7 @@ mock:economist  Computer  30      11-19-0   37%     11        -16         free
 cpu:easy        Computer  30      0-30-0    0%      0         -202        free
 ```
 
-It also prints a head-to-head grid and saves everything to `results/`. Add `--save-replays` to keep each game for the viewer, and `--turns N` to shorten games.
+It also prints a head-to-head grid and saves everything to `results/`. Each game shows up live in the viewer; add `--delay 200` to slow the games down enough to watch, or `--no-live` to leave them out. Add `--save-replays` to keep each game for the viewer, and `--turns N` to shorten games.
 
 Entrants are `cpu:easy|medium|hard`, `mock:rusher|economist`, or an AI backend with an optional model and preset: `claude-cli:sonnet`, `codex-cli`, `anthropic:claude-haiku-5-5@cautious`, `gateway`. AI entrants make a model call every turn, which uses your plan or costs money, so a comparison with one only runs when you add `--confirm`. Without it, it tells you how many matches it would play and stops. To see how Claude does against each computer level:
 

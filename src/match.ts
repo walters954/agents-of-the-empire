@@ -3,7 +3,8 @@
 // While a match runs, type "A hold the center" (or "B ...") and press Enter to send an order.
 // It reaches that commander on its next turn and costs a command point.
 
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { liveWriter } from "./live.ts";
 import { createInterface } from "node:readline";
 import { RULES, type PlayerId } from "./rules.ts";
 import { newGame, startTurn, applyAction, decideOnTime, snapshot, score, type GameState } from "./sim.ts";
@@ -35,7 +36,7 @@ export interface Frame {
 export interface MatchOptions {
   quiet?: boolean;
   clientOptions?: Parameters<typeof makeCommander>[1];
-  /** Called after every turn with the replay so far (the CLI writes it to replays/live.json for the viewer). */
+  /** Called after every turn with the replay so far (the CLI writes it to replays/live/ for the viewer). */
   onFrame?: (replay: Replay) => void;
   /** Orders typed in while the match runs. Each is delivered on that player's next turn, if they have a command point. */
   pendingOrders?: { player: PlayerId; text: string }[];
@@ -83,6 +84,7 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
     presets: { A: players.A.preset ?? null, B: players.B.preset ?? null },
     seats,
     seed: cfg.seed ?? 0,
+    maxTurns,
     scores: null as { A: number; B: number } | null,
     rounds: 0,
     finished: false,
@@ -216,12 +218,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     cfg.commanders[p].preset = preset as PresetName;
   }
 
-  // The viewer polls replays/live.json while a match runs. Write it atomically so it never reads half a file.
+  // The viewer lists and follows replays/live/*.json while matches run.
   mkdirSync("replays", { recursive: true });
-  const writeLive = (r: Replay) => {
-    writeFileSync("replays/live.json.tmp", JSON.stringify(r));
-    renameSync("replays/live.json.tmp", "replays/live.json");
-  };
+  const live = liveWriter(cfg.title ?? "match");
+  const writeLive = (r: Replay) => live.write(r);
+  process.on("SIGINT", () => {
+    live.discard();
+    process.exit(130);
+  });
 
   // Orders from the terminal: "A hold the center" or "B: attack now".
   const pendingOrders: { player: PlayerId; text: string }[] = [];

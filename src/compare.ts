@@ -13,13 +13,15 @@
 //   gateway[:model][@preset]               Vercel AI Gateway (billed)
 //
 // Matches with an AI entrant use model calls (your plan's usage or real money), so they only run with --confirm.
-// Other options: --turns N (rounds per match, default 40), --save-replays (writes each match to replays/).
+// Other options: --turns N (rounds per match, default 40), --save-replays (writes each match to replays/),
+// --delay MS (pause after each turn, to watch games in the viewer), --no-live (don't list games in the viewer).
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { runMatch, describeSeat, type MatchConfig } from "./match.ts";
 import { CPU_LEVELS, type CpuLevel } from "./cpu.ts";
 import { PRESETS, type PresetName } from "./presets.ts";
 import { formatUsd } from "./pricing.ts";
+import { liveWriter } from "./live.ts";
 import type { CommanderConfig } from "./commanders.ts";
 import type { PlayerId } from "./rules.ts";
 
@@ -72,7 +74,7 @@ export interface GameResult {
   rounds: number;
 }
 
-export async function compare(specs: string[], opts: { games: number; turns?: number; onGame?: (g: GameResult, n: number, total: number) => void; saveReplay?: (r: Awaited<ReturnType<typeof runMatch>>) => void }) {
+export async function compare(specs: string[], opts: { games: number; turns?: number; onGame?: (g: GameResult, n: number, total: number) => void; saveReplay?: (r: Awaited<ReturnType<typeof runMatch>>) => void; live?: boolean; delayMs?: number }) {
   const entrants = specs.map(parseEntrant);
   const table = new Map<string, Standing>(
     entrants.map((e) => [e.name, { entrant: e.name, kind: describeSeat(e).type, played: 0, wins: 0, losses: 0, draws: 0, hqKills: 0, scoreDiff: 0, costUsd: null }]),
@@ -88,7 +90,11 @@ export async function compare(specs: string[], opts: { games: number; turns?: nu
         const [A, B] = g % 2 === 0 ? [entrants[i], entrants[j]] : [entrants[j], entrants[i]];
         const seed = i * 1000 + j * 100 + g;
         const cfg: MatchConfig = { title: `${A.name} vs ${B.name} (seed ${seed})`, maxTurns: opts.turns, seed, commanders: { A, B } };
-        const r = await runMatch(cfg, { quiet: true });
+        // Each game shows up in the viewer's "Now playing" list while it runs.
+        const n = games.length + 1;
+        cfg.title = `Compare game ${n} of ${total}: ${A.name} vs ${B.name}`;
+        const live = opts.live ? liveWriter(cfg.title) : null;
+        const r = await runMatch(cfg, { quiet: true, onFrame: live ? (rep) => live.write(rep) : undefined, delayMs: opts.delayMs });
         opts.saveReplay?.(r);
         const names: Record<PlayerId, string> = { A: A.name, B: B.name };
         const result: GameResult = {
@@ -160,7 +166,7 @@ function arg(name: string): string | undefined {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const flagsWithValue = new Set(["--games", "--turns"]);
+  const flagsWithValue = new Set(["--games", "--turns", "--delay"]);
   const specs = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !flagsWithValue.has(all[i - 1]));
   const games = Number(arg("--games") ?? 4);
   const turns = arg("--turns") ? Number(arg("--turns")) : undefined;
@@ -194,6 +200,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const out = await compare(specs, {
     games,
     turns,
+    live: !process.argv.includes("--no-live"),
+    delayMs: Number(arg("--delay") ?? 0),
     onGame: (g, k, total) =>
       console.log(`[${k}/${total}] ${g.a} vs ${g.b}: ${g.winner === "draw" ? "draw" : `${g.winner} wins`} (${g.reason}), score ${g.scores.A}-${g.scores.B}`),
     saveReplay: process.argv.includes("--save-replays")

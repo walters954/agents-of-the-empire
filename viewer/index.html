@@ -30,26 +30,51 @@
   pre.obs { white-space: pre-wrap; font-size: 12px; line-height: 1.35; background: #10131a; padding: 8px; border-radius: 4px; max-height: 420px; overflow: auto; }
   .order { color: #fbbf24; margin: 4px 0; }
   .povnote { font-size: 12px; margin-top: 4px; }
+  #title { font-weight: 600; }
+  #file { max-width: 380px; }
+  .np { display: flex; gap: 8px; align-items: center; padding: 6px 8px; margin: 4px -8px; border-radius: 4px; cursor: pointer; }
+  .np:hover { background: #20252f; }
+  .np.on { background: #1e2a44; outline: 1px solid #3b82f6; }
+  .np .t { flex: 1; min-width: 0; }
+  .np .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np .prog { height: 3px; background: #2c3240; border-radius: 2px; margin-top: 3px; }
+  .np .prog i { display: block; height: 3px; background: #dc2626; border-radius: 2px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #dc2626; flex: none; animation: pulse 1.5s infinite; }
+  .dot.done { background: #22c55e; animation: none; } .dot.stale { background: #6b7280; animation: none; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; background: var(--c); border-radius: var(--r, 2px); }
+  .keys { font-size: 12px; color: var(--muted); }
+  kbd { background: #252a36; border: 1px solid #333a48; border-radius: 3px; padding: 0 4px; font-size: 11px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Prompt Commanders</h1>
-  <select id="file"></select>
+  <select id="file" title="Pick a match: running now, or saved"></select>
   <label class="muted">View <select id="pov" title="Spectator sees everything. A commander's view shows only what that commander could see, and only its own turns.">
     <option value="">Spectator</option><option value="A">Commander A</option><option value="B">Commander B</option>
   </select></label>
-  <button id="prev">◀</button><button id="play">Play</button><button id="next">▶</button>
+  <button id="prev" title="Previous (←)">◀</button><button id="play" title="Play / pause (space)">Play</button><button id="next" title="Next (→)">▶</button>
+  <select id="speed" title="Playback speed"><option value="1200">Slow</option><option value="600" selected>Normal</option><option value="250">Fast</option></select>
   <input id="slider" type="range" min="0" value="0" />
   <span id="pos" class="muted"></span>
   <span id="live" class="live">LIVE</span>
+  <label class="muted" title="Switch to a match as soon as it starts"><input type="checkbox" id="follow" /> Follow live matches</label>
 </header>
 <main>
   <div>
+    <div id="title" class="muted"></div>
     <canvas id="board" width="560" height="560"></canvas>
+    <div class="legend">
+      <span style="--c:#3b82f6">A</span><span style="--c:#ef4444">B</span>
+      <span style="--c:#9ca3af;--r:50%">worker</span><span style="--c:#9ca3af">square = HQ / barracks</span><span style="--c:#9ca3af;--r:0">triangle = soldier</span>
+      <span style="--c:#eab308;--r:50%">ore</span><span style="--c:#4b5563">wall</span><span style="--c:transparent;outline:2px solid #fbbf24">moved / built this turn</span>
+    </div>
     <div class="card" id="score"></div>
+    <div class="keys"><kbd>←</kbd> <kbd>→</kbd> step &nbsp; <kbd>space</kbd> play &nbsp; <kbd>Home</kbd> <kbd>End</kbd> first / last</div>
   </div>
   <div class="side">
+    <div class="card"><b>Now playing</b><div id="nowplaying" class="muted">Looking for matches...</div></div>
     <div class="card" id="who"></div>
     <div class="card" id="turn"></div>
     <div class="card"><b>Prompts</b><div id="prompts"></div></div>
@@ -58,7 +83,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-let replay, i = 0, timer = null, poll = null, obsOpen = false;
+let replay, current = null, i = 0, timer = null, poll = null, obsOpen = false, finishedAt = 0, list = { live: [], saved: [] };
+// Follow live matches: on unless you turned it off (remembered in this browser).
+let follow = localStorage.getItem("follow") !== "0";
 // Point of view: "" is the spectator, "A" or "B" is that commander's own view. Kept in the address bar (#pov=A).
 let pov = new URLSearchParams(location.hash.slice(1)).get("pov") || "";
 /** Frames this view can step through: every move for the spectator, only its own turns for a commander. */
@@ -78,42 +105,95 @@ const orders = (obs) => {
 };
 const usd = (n) => (n == null ? "" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 
-async function loadList() {
-  const files = await (await fetch("/replays/")).json();
-  $("file").innerHTML = files.map((f) => `<option>${esc(f)}</option>`).join("");
-  // A match that's still running wins; otherwise the last finished one.
-  let pick = files.includes("latest.json") ? "latest.json" : files[0];
-  if (files.includes("live.json")) {
-    const live = await fetchReplay("live.json").catch(() => null);
-    if (live && live.finished === false) pick = "live.json";
+const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }) : "");
+const names = (m) => `${(m.commanders?.A || "A").replace(/ \[.*\]$/, "")} vs ${(m.commanders?.B || "B").replace(/ \[.*\]$/, "")}`;
+const outcome = (m) => (m.winner === "draw" ? "draw" : m.winner ? `${m.winner} won` : "");
+const running = () => list.live.filter((m) => !m.finished && !m.stale);
+
+/** The match list from the server: what's running now and what's saved. Refreshed every 1.5 seconds. */
+async function refreshList() {
+  list = await (await fetch("/api/matches", { cache: "no-store" })).json();
+  // Picker: running matches first, then ones that just ended, then saved replays.
+  const opt = (m, text) => `<option value="${esc(m.file)}">${esc(text)}</option>`;
+  const live = list.live.filter((m) => !m.finished), ended = list.live.filter((m) => m.finished);
+  $("file").innerHTML =
+    (live.length ? `<optgroup label="Running now">${live.map((m) => opt(m, `${m.stale ? "(stopped) " : "● "}${names(m)} · round ${m.round}${m.maxTurns ? "/" + m.maxTurns : ""}`)).join("")}</optgroup>` : "") +
+    (ended.length ? `<optgroup label="Just finished">${ended.map((m) => opt(m, `${names(m)} · ${outcome(m)} · ${clock(m.updatedAt)}`)).join("")}</optgroup>` : "") +
+    (list.saved.length ? `<optgroup label="Saved replays">${list.saved.map((m) => opt(m, `${names(m)} · ${outcome(m)} · ${day(m.createdAt)} ${clock(m.createdAt)}`)).join("")}</optgroup>` : "");
+  if (current && ![...$("file").options].some((o) => o.value === current)) $("file").insertAdjacentHTML("afterbegin", `<option value="${esc(current)}">${esc(replay?.title ?? current)}</option>`);
+  if (current) $("file").value = current;
+  renderNowPlaying();
+  // Follow: when not already watching a running match, jump to the newest one that's running.
+  const watchingLive = replay && replay.finished === false;
+  const r = running();
+  if (follow && r.length && !watchingLive && Date.now() - finishedAt > 4000 && r[0].file !== current) await load(r[0].file);
+}
+function renderNowPlaying() {
+  // Everything still running, then the last few that finished.
+  const items = [...list.live.filter((m) => !m.finished), ...list.live.filter((m) => m.finished).slice(0, 3)];
+  if (!items.length) {
+    $("nowplaying").innerHTML = `No matches running. Start one in a terminal:<br><code>npm run match -- --delay 500</code>`;
+    return;
   }
-  if (pick) await load(pick);
-  else $("turn").textContent = "No replays yet. Run a match: npm run match -- --delay 500";
+  $("nowplaying").innerHTML = items.map((m) => {
+    const pct = m.maxTurns ? Math.min(100, Math.round((m.round / m.maxTurns) * 100)) : 0;
+    const state = m.finished ? `${outcome(m)} · ${m.winReason ?? ""}` : m.stale ? "stopped (no update for 2 minutes)" : `round ${m.round}${m.maxTurns ? " of " + m.maxTurns : ""}`;
+    const seats = m.seats ? ` <span class="muted">(${m.seats.A.type === "ai" ? "AI" : "Computer"} vs ${m.seats.B.type === "ai" ? "AI" : "Computer"})</span>` : "";
+    return `<div class="np ${m.file === current ? "on" : ""}" data-file="${esc(m.file)}">
+      <span class="dot ${m.finished ? "done" : m.stale ? "stale" : ""}"></span>
+      <div class="t"><div style="color:var(--text)">${esc(names(m))}${seats}</div><div>${esc(m.title)}</div><div>${esc(state)}</div>
+      ${m.finished ? "" : `<div class="prog"><i style="width:${pct}%"></i></div>`}</div></div>`;
+  }).join("") + (list.live.length > items.length ? `<div>Older finished games are in the picker above.</div>` : "");
+  for (const el of document.querySelectorAll(".np")) el.onclick = () => load(el.dataset.file, { manual: true });
 }
 async function fetchReplay(name) {
   return (await fetch(`/replays/${name}`, { cache: "no-store" })).json();
 }
-async function load(name) {
-  $("file").value = name;
+async function load(name, { manual = false } = {}) {
+  const next = await fetchReplay(name).catch(() => null);
+  if (!next) return;
   clearInterval(poll);
-  replay = await fetchReplay(name);
-  render(0);
-  // Live mode: while the match is still running, check for new turns every second and follow the newest one.
+  stopPlay();
+  // Picking a saved replay by hand turns following off, so a new match doesn't pull you away from it.
+  if (manual && next.finished !== false && follow) setFollow(false);
+  current = name;
+  replay = next;
+  $("file").value = name;
+  $("title").textContent = replay.title ?? "";
+  render(replay.finished === false ? replay.frames.length - 1 : 0);
+  renderNowPlaying();
+  // While the match runs, check for new turns every second and follow the newest one.
   if (replay.finished === false) {
     $("live").classList.add("on");
-    if (replay.frames.length) show(replay.frames.length - 1);
     poll = setInterval(async () => {
-      const next = await fetchReplay(name).catch(() => null);
-      if (!next || (next.frames.length === replay.frames.length && next.finished === replay.finished)) return;
+      const upd = await fetchReplay(name).catch(() => null);
+      if (!upd || current !== name || (upd.frames.length === replay.frames.length && upd.finished === replay.finished)) return;
       const following = atEnd();
-      replay = next;
+      replay = upd;
       render(following ? replay.frames.length - 1 : i);
       if (replay.finished !== false) {
         clearInterval(poll);
+        finishedAt = Date.now();
         $("live").classList.remove("on");
       }
     }, 1000);
   } else $("live").classList.remove("on");
+}
+function setFollow(on) {
+  follow = on;
+  $("follow").checked = on;
+  localStorage.setItem("follow", on ? "1" : "0");
+}
+async function start() {
+  setFollow(follow);
+  await refreshList().catch(() => {});
+  if (!current) {
+    const pick = running()[0] ?? list.live[0] ?? list.saved[0];
+    if (pick) await load(pick.file);
+    else $("turn").textContent = "No replays yet. Run a match: npm run match -- --delay 500";
+  }
+  setInterval(() => refreshList().catch(() => {}), 1500);
 }
 /** Is this seat an AI model or the computer? Older replays have no seats field, so read the label. */
 function seatOf(p) {
@@ -146,7 +226,7 @@ function show(n) {
   const f = replay.frames[i];
   $("slider").value = pos;
   $("pos").textContent = pov ? `${pov}'s turn ${pos + 1} / ${list.length}` : `move ${i + 1} / ${replay.frames.length}`;
-  draw(f.state);
+  draw(f.state, f);
   const r = f.record;
   $("turn").innerHTML = `<b>Round ${f.turn}, <span class="${f.player}">${f.player}</span></b>
     <span class="muted"> ore ${f.state.players[f.player].ore}, command points ${f.state.players[f.player].cp}</span>
@@ -166,7 +246,7 @@ function show(n) {
     return ` &nbsp; <span class="${foe}">${foe}</span> in sight: ${seen.filter((u) => u.kind === "worker").length} workers, ${seen.filter((u) => u.kind === "soldier").length} soldiers`;
   })() : "");
 }
-function draw(st) {
+function draw(st, frame) {
   const c = $("board"), g = c.getContext("2d"), n = replay.rules.width, cell = c.width / n;
   g.clearRect(0, 0, c.width, c.height);
   if (!st) return;
@@ -193,6 +273,13 @@ function draw(st) {
     bar(g, u.x * cell, u.y * cell, cell, u.hp / replay.rules.units[u.kind].hp);
   }
   if (vis) fog(g, vis, n, cell);
+  // Outline the tiles this turn's player moved to or built on.
+  for (const a of frame?.record.actions ?? []) {
+    if (a.input?.x == null || !a.result.startsWith("ok")) continue;
+    const to = a.tool === "move" ? a.result.match(/now at \((\d+),\s*(\d+)\)/) : null;
+    const x = to ? Number(to[1]) : a.input.x, y = to ? Number(to[2]) : a.input.y;
+    g.strokeStyle = "#fbbf24"; g.lineWidth = 2; g.strokeRect(x * cell + 2, y * cell + 2, cell - 4, cell - 4); g.lineWidth = 1;
+  }
 }
 function fog(g, vis, n, cell) {
   g.fillStyle = "rgba(5, 7, 12, 0.62)";
@@ -212,14 +299,26 @@ $("pov").onchange = (e) => {
   history.replaceState(null, "", pov ? `#pov=${pov}` : location.pathname);
   render(i);
 };
-$("file").onchange = (e) => load(e.target.value);
-$("play").onclick = () => {
-  if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+$("file").onchange = (e) => load(e.target.value, { manual: true });
+$("follow").onchange = (e) => { setFollow(e.target.checked); if (follow) refreshList(); };
+function stopPlay() { if (timer) { clearInterval(timer); timer = null; } $("play").textContent = "Play"; }
+function startPlay() {
+  stopPlay();
+  if (atEnd()) show(visibleFrames()[0] ?? 0);
   $("play").textContent = "Pause";
-  timer = setInterval(() => (atEnd() ? $("play").click() : step(1)), 600);
+  timer = setInterval(() => (atEnd() ? stopPlay() : step(1)), Number($("speed").value));
+}
+$("play").onclick = () => (timer ? stopPlay() : startPlay());
+$("speed").onchange = () => { if (timer) startPlay(); };
+document.onkeydown = (e) => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowLeft") step(-1);
+  else if (e.key === "ArrowRight") step(1);
+  else if (e.key === "Home") show(visibleFrames()[0] ?? 0);
+  else if (e.key === "End") show(replay.frames.length - 1);
+  else if (e.key === " ") { e.preventDefault(); $("play").click(); }
 };
-document.onkeydown = (e) => { if (e.target.tagName === "SELECT") return; if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); };
-loadList();
+start();
 </script>
 </body>
 </html>
