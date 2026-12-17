@@ -3,7 +3,7 @@
 // so a match against them is a fair test of an AI commander.
 //
 // Three levels:
-//   easy    small economy, sends soldiers in one at a time, slips up now and then
+//   easy    three workers, sends soldiers in pairs, trains slowly and slips up now and then
 //   medium  four workers, one barracks, attacks once it has a group of three
 //   hard    medium's timing plus a second barracks, workers spread over the safe ore, HQ defence,
 //           focused fire, and once it attacks it keeps going instead of pulling back
@@ -19,7 +19,7 @@ import type { Commander, CommanderConfig, TurnContext, TurnRecord } from "./comm
 export type CpuLevel = "easy" | "medium" | "hard";
 
 export const CPU_LEVELS: Record<CpuLevel, { title: string; summary: string }> = {
-  easy: { title: "Easy", summary: "Small economy, sends soldiers in one at a time, slips up now and then." },
+  easy: { title: "Easy", summary: "Three workers, sends soldiers in pairs, trains slowly and slips up now and then." },
   medium: { title: "Medium", summary: "Four workers, one barracks, attacks once it has a group of three." },
   hard: { title: "Hard", summary: "Medium's timing plus two barracks, workers spread over the safe ore, HQ defence, focused fire, and it keeps an attack going." },
 };
@@ -39,7 +39,7 @@ interface Tuning {
 }
 
 const TUNING: Record<CpuLevel, Tuning> = {
-  easy: { workers: 2, barracks: 1, barracksAt: 20, attackWith: 1, slip: 0.35, focusFire: false, defendHq: false, spreadWorkers: false },
+  easy: { workers: 3, barracks: 1, barracksAt: 15, attackWith: 2, slip: 0.15, focusFire: false, defendHq: false, spreadWorkers: false },
   medium: { workers: 4, barracks: 1, barracksAt: 15, attackWith: 3, slip: 0, focusFire: true, defendHq: false, spreadWorkers: false },
   hard: { workers: 4, barracks: 2, barracksAt: 15, attackWith: 3, slip: 0, focusFire: true, defendHq: true, spreadWorkers: true },
 };

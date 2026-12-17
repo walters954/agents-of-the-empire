@@ -71,7 +71,7 @@ The game has built-in computer players, like the CPU in a normal strategy game. 
 
 | Level | Plays like |
 |---|---|
-| `easy` | Two workers, sends soldiers in one at a time, slips up now and then |
+| `easy` | Three workers, sends soldiers in pairs, trains slowly and slips up now and then. Beatable, but it fights back |
 | `medium` | Four workers, one barracks, attacks once it has a group of three |
 | `hard` | Medium's timing plus a second barracks, workers on the safe ore, HQ defence, focused fire, and it doesn't pull back once it attacks |
 
@@ -91,10 +91,10 @@ npm run compare -- cpu:easy cpu:medium cpu:hard mock:economist --games 10
 
 ```text
 Entrant         Type      Played  W-L-D     Win %   HQ kills  Avg margin  Cost
-cpu:hard        Computer  30      26-4-0    87%     22        +107        free
-cpu:medium      Computer  30      23-7-0    77%     23        +111        free
-mock:economist  Computer  30      11-19-0   37%     11        -16         free
-cpu:easy        Computer  30      0-30-0    0%      0         -202        free
+cpu:hard        Computer  30      26-4-0    87%     22        +98         free
+cpu:medium      Computer  30      23-7-0    77%     23        +106        free
+mock:economist  Computer  30      7-23-0    23%     7         -66         free
+cpu:easy        Computer  30      4-26-0    13%     4         -137        free
 ```
 
 It also prints a head-to-head grid and saves everything to `results/`. Each game shows up live in the viewer; add `--delay 200` to slow the games down enough to watch, or `--no-live` to leave them out. Add `--save-replays` to keep each game for the viewer, and `--turns N` to shorten games.
