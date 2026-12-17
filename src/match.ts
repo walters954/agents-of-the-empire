@@ -207,6 +207,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       process.exit(1);
     }
     cfg.commanders[p] = { ...cfg.commanders[p], backend: "cpu", level: level as CpuLevel, name: `${CPU_LEVELS[level as CpuLevel].title} computer` };
+    cfg.title = `${cfg.commanders.A.name} vs ${cfg.commanders.B.name}`; // the file's title may name the old opponent
   }
   for (const p of ["A", "B"] as const) {
     const preset = arg(`--${p.toLowerCase()}-preset`);
