@@ -10,6 +10,7 @@ import { RULES, type PlayerId } from "./rules.ts";
 import { newGame, startTurn, applyAction, decideOnTime, snapshot, score, type GameState } from "./sim.ts";
 import { buildView, renderObservation, renderMap } from "./observe.ts";
 import { makeCommander, type CommanderConfig, type TurnRecord } from "./commanders.ts";
+import { loadCard } from "./cards.ts";
 import { toAction } from "./tools.ts";
 import { CostTally, formatUsd } from "./pricing.ts";
 import { applyPreset, PRESETS, type PresetName } from "./presets.ts";
@@ -46,8 +47,11 @@ export interface MatchOptions {
 
 export type Replay = Awaited<ReturnType<typeof runMatch>>;
 
+/** "AI", "Computer" or "Agent", for a seat type. */
+export const kindLabel = (t: string) => (t === "ai" ? "AI" : t === "agent" ? "Agent" : "Computer");
+
 /** Who is playing a seat, in plain words: an AI (which model, through what) or the computer (which level). */
-export function describeSeat(cfg: CommanderConfig): { type: "ai" | "computer"; text: string } {
+export function describeSeat(cfg: CommanderConfig): { type: "ai" | "computer" | "agent"; text: string } {
   switch (cfg.backend) {
     case "cpu":
       return { type: "computer", text: `${CPU_LEVELS[cfg.level ?? "medium"].title} (rule-based)` };
@@ -61,6 +65,8 @@ export function describeSeat(cfg: CommanderConfig): { type: "ai" | "computer"; t
       return { type: "ai", text: `Anthropic API (${cfg.model ?? "claude-sonnet-5-5"})` };
     case "gateway":
       return { type: "ai", text: `AI Gateway (${cfg.model ?? "anthropic/claude-sonnet-5.5"})` };
+    case "agent":
+      return { type: "agent", text: `Own agent (${(cfg.command ?? []).join(" ")})` };
   }
 }
 
@@ -95,7 +101,7 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
   };
 
   say(`\n=== ${cfg.title ?? "Match"} ===`);
-  const who = (p: PlayerId) => `${seats[p].type === "ai" ? "AI" : "Computer"}, ${seats[p].text}`;
+  const who = (p: PlayerId) => `${kindLabel(seats[p].type)}, ${seats[p].text}`;
   say(`A: ${commanders.A.label} (${who("A")})\nB: ${commanders.B.label} (${who("B")})\n`);
 
   for (; s.turn <= maxTurns && !s.winner; s.turn++) {
@@ -173,6 +179,7 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
     if (usage.A.pricedTurns && usage.B.pricedTurns) say(`  Match total: ${formatUsd(usage.A.costUsd + usage.B.costUsd)}`);
   }
 
+  for (const p of ["A", "B"] as const) commanders[p].close?.({ winner: s.winner ?? "draw", reason: s.winReason ?? "" });
   replay.finished = true;
   replay.winner = s.winner;
   replay.winReason = s.winReason;
@@ -208,6 +215,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
     cfg.commanders[p] = { ...cfg.commanders[p], backend: "cpu", level: level as CpuLevel, name: `${CPU_LEVELS[level as CpuLevel].title} computer` };
     cfg.title = `${cfg.commanders.A.name} vs ${cfg.commanders.B.name}`; // the file's title may name the old opponent
+  }
+  for (const p of ["A", "B"] as const) {
+    const card = arg(`--${p.toLowerCase()}-card`);
+    if (!card) continue;
+    try {
+      cfg.commanders[p] = loadCard(card);
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exit(1);
+    }
+    cfg.title = `${cfg.commanders.A.name} vs ${cfg.commanders.B.name}`;
   }
   for (const p of ["A", "B"] as const) {
     const preset = arg(`--${p.toLowerCase()}-preset`);

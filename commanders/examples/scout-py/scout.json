@@ -1,0 +1,7 @@
+{
+  "name": "Scout (Python)",
+  "author": "Agents of the Empire examples",
+  "description": "The smallest useful agent, in Python. A starting point to copy, not a strong player.",
+  "backend": "agent",
+  "command": ["python3", "scout.py"]
+}

@@ -18,6 +18,7 @@
   .seat { display: inline-block; border-radius: 4px; padding: 0 6px; margin-left: 6px; font-size: 11px; font-weight: 600; vertical-align: 1px; }
   .seat.ai { background: #7c3aed; color: #fff; }
   .seat.computer { background: #475569; color: #fff; }
+  .seat.agent { background: #b45309; color: #fff; }
   .thought { white-space: pre-wrap; margin: 4px 0; }
   .act { font-family: ui-monospace, monospace; font-size: 12px; }
   .err { color: #fbbf24; }
@@ -133,6 +134,7 @@ const skin = () => SKINS[style];
 const $ = (id) => document.getElementById(id);
 let story = [], stats = null, introShown = null, endClosed = false, announceTimer = 0;
 const refreshStory = () => { story = matchEvents(replay); stats = matchStats(replay); };
+const kindLabel = (t) => (t === "ai" ? "AI" : t === "agent" ? "Agent" : "Computer");
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 let animate = localStorage.getItem("animate") !== "0", prevShown = -1, raf = 0;
 let replay, current = null, i = 0, timer = null, poll = null, obsOpen = false, finishedAt = 0, list = { live: [], saved: [] };
@@ -191,7 +193,7 @@ function renderNowPlaying() {
   $("nowplaying").innerHTML = items.map((m) => {
     const pct = m.maxTurns ? Math.min(100, Math.round((m.round / m.maxTurns) * 100)) : 0;
     const state = m.finished ? `${outcome(m)} · ${m.winReason ?? ""}` : m.stale ? "stopped (no update for 2 minutes)" : `round ${m.round}${m.maxTurns ? " of " + m.maxTurns : ""}`;
-    const seats = m.seats ? ` <span class="muted">(${m.seats.A.type === "ai" ? "AI" : "Computer"} vs ${m.seats.B.type === "ai" ? "AI" : "Computer"})</span>` : "";
+    const seats = m.seats ? ` <span class="muted">(${kindLabel(m.seats.A.type)} vs ${kindLabel(m.seats.B.type)})</span>` : "";
     return `<div class="np ${m.file === current ? "on" : ""}" data-file="${esc(m.file)}">
       <span class="dot ${m.finished ? "done" : m.stale ? "stale" : ""}"></span>
       <div class="t"><div style="color:var(--text)">${esc(names(m))}${seats}</div><div>${esc(m.title)}</div><div>${esc(state)}</div>
@@ -257,7 +259,7 @@ function seatOf(p) {
   const label = replay.commanders[p] || "";
   return /\[(mock|cpu)/.test(label) ? { type: "computer", text: "scripted" } : { type: "ai", text: label.match(/\[(.*)\]/)?.[1] || "model" };
 }
-const seatBadge = (p) => { const s = seatOf(p); return `<span class="seat ${s.type}" title="${esc(s.text)}">${s.type === "ai" ? "AI" : "Computer"}: ${esc(s.text)}</span>`; };
+const seatBadge = (p) => { const s = seatOf(p); return `<span class="seat ${s.type}" title="${esc(s.text)}">${kindLabel(s.type)}: ${esc(s.text)}</span>`; };
 const sides = () => (pov ? [pov] : ["A", "B"]);
 function render(n) {
   refreshStory();
@@ -466,14 +468,14 @@ function placeHere() {
   const h = $("here");
   if (h && replay) h.style.left = `${(i / Math.max(1, replay.frames.length - 1)) * ($("timeline").clientWidth || 560)}px`;
 }
-const seatLine = (p) => { const s = seatOf(p); return `${s.type === "ai" ? "AI" : "Computer"}: ${esc(s.text)}`; };
+const seatLine = (p) => { const s = seatOf(p); return `${kindLabel(s.type)}: ${esc(s.text)}`; };
 /** The intro card shown when a match is opened. */
 function showIntro() {
   introShown = current;
   const card = (p) => `<div class="side-card" style="--c:${p === "A" ? "#3b82f6" : "#ef4444"}">
     <div class="muted" style="font-size:11px">PLAYER ${p}</div><div class="nm">${esc(sideName(replay, p))}</div>
     <div style="font-size:12px;margin-top:2px">${seatLine(p)}</div>
-    <div class="pr">${replay.presets?.[p] ? `Preset: ${esc(replay.presets[p])}. ` : ""}${esc(replay.prompts?.[p] || (seatOf(p).type === "computer" ? "Plays by fixed rules." : "No prompt."))}</div></div>`;
+    <div class="pr">${replay.presets?.[p] ? `Preset: ${esc(replay.presets[p])}. ` : ""}${esc(replay.prompts?.[p] || (seatOf(p).type === "computer" ? "Plays by fixed rules." : seatOf(p).type === "agent" ? "Its own program decides every move." : "No prompt."))}</div></div>`;
   $("intro").innerHTML = `<img src="/viewer/assets/emblem.svg" width="64" height="64" alt="" />
     <h2>Agents of the Empire</h2><div class="muted">${esc(replay.title ?? "")}</div>
     <div class="vs">${card("A")}<div class="vsword">VS</div>${card("B")}</div>

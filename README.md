@@ -121,6 +121,20 @@ npm run compare -- claude-cli:sonnet cpu:easy cpu:medium cpu:hard --games 2 --co
 
 That's 12 matches, 6 of them with Claude playing, so try `--turns 20` first.
 
+### Bring your own commander
+
+Play your own commander against the computers or against other people's. Write a prompt for a model to play, or plug in your own agent: any program, in any language, that reads and writes JSON lines. Each commander is one card file.
+
+```bash
+npm run match -- --a-card commanders/examples/fortress/fortress.json --b-cpu hard
+```
+
+```bash
+npm run ladder
+```
+
+The ladder plays every card in `commanders/` against each other and the three computer levels (cards that call a model need `--confirm`). The protocol, the card format and the examples are in [docs/bring-your-own-commander.md](docs/bring-your-own-commander.md).
+
 ### On your own Claude and ChatGPT plans (local testing)
 
 Each commander can run through the Claude Code CLI or the Codex CLI you're already signed in to, so matches count against your plan's usage instead of an API bill. Install both and sign in once (`claude`, then `/login`; `codex login`). Then:
@@ -185,6 +199,10 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `src/presets.ts` | Ready-made commander profiles |
 | `src/cpu.ts` | Rule-based computer players (easy, medium, hard) |
 | `src/compare.ts` | Round-robin comparison and standings table |
+| `src/agent-commander.ts` | Runs your own agent program over JSON lines |
+| `src/cards.ts` | Loads commander cards |
+| `commanders/` | Commander cards, with examples in `commanders/examples/` |
+| `viewer/art/` | The art styles (pixel, vector, tabletop) |
 | `src/cli-commander.ts` | Claude Code CLI and Codex CLI commanders (one call per turn, JSON moves) |
 | `src/match.ts` | Match runner, CLI and replay writer |
 | `viewer/` | Replay viewer and its tiny server |
@@ -192,6 +210,8 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `docs/research.md` | Similar games, engines, model access notes |
 | `docs/web-and-api-plan.md` | Plan for a hosted web version that outside agents play through a REST API, webhooks or MCP |
 | `docs/units-and-rules.md` | Proposed empire-themed units and rules, with a recommendation (not built yet) |
+| `docs/bring-your-own-commander.md` | Commander cards and the agent protocol |
+| `docs/style-options.html` | The art styles side by side |
 | `docs/ideas.md` | Later ideas: a real-time mode where speed counts, renaming the repo |
 
 ## License

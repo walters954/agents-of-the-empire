@@ -1,0 +1,7 @@
+{
+  "name": "Fortress",
+  "author": "Agents of the Empire examples",
+  "description": "An example agent in plain Node. Builds up at home, then marches with five soldiers.",
+  "backend": "agent",
+  "command": ["node", "fortress.mjs"]
+}

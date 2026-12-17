@@ -17,9 +17,10 @@
 // --delay MS (pause after each turn, to watch games in the viewer), --no-live (don't list games in the viewer).
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { runMatch, describeSeat, type MatchConfig } from "./match.ts";
+import { runMatch, describeSeat, type MatchConfig, kindLabel } from "./match.ts";
 import { CPU_LEVELS, type CpuLevel } from "./cpu.ts";
 import { PRESETS, type PresetName } from "./presets.ts";
+import { loadCard, findCards } from "./cards.ts";
 import { formatUsd } from "./pricing.ts";
 import { liveWriter } from "./live.ts";
 import type { CommanderConfig } from "./commanders.ts";
@@ -30,6 +31,8 @@ const DEFAULT_AI_PROMPT =
 
 /** "claude-cli:sonnet@flanker" -> a commander config. */
 export function parseEntrant(spec: string): CommanderConfig {
+  // A commander card file: commanders/my-commander.json
+  if (spec.endsWith(".json")) return loadCard(spec);
   const [main, preset] = spec.split("@");
   const [backend, ...rest] = main.split(":");
   const model = rest.join(":") || undefined;
@@ -48,13 +51,13 @@ export function parseEntrant(spec: string): CommanderConfig {
     case "gateway":
       return { name: spec, backend, model, preset: preset as PresetName | undefined, prompt: preset ? "" : DEFAULT_AI_PROMPT };
     default:
-      throw new Error(`Unknown entrant "${spec}". Start it with cpu, mock, claude-cli, codex-cli, anthropic or gateway.`);
+      throw new Error(`Unknown entrant "${spec}". Start it with cpu, mock, claude-cli, codex-cli, anthropic or gateway, or give a commander card (.json).`);
   }
 }
 
 export interface Standing {
   entrant: string;
-  kind: "ai" | "computer";
+  kind: "ai" | "computer" | "agent";
   played: number;
   wins: number;
   losses: number;
@@ -146,7 +149,7 @@ export function renderStandings(standings: Standing[], headToHead: Record<string
     const pct = s.played ? Math.round(((s.wins + s.draws / 2) / s.played) * 100) : 0;
     const margin = s.played ? (s.scoreDiff / s.played).toFixed(0) : "0";
     lines.push(
-      `${pad(s.entrant, w)}${pad(s.kind === "ai" ? "AI" : "Computer", 10)}${pad(String(s.played), 8)}${pad(`${s.wins}-${s.losses}-${s.draws}`, 10)}${pad(`${pct}%`, 8)}${pad(String(s.hqKills), 10)}${pad((Number(margin) > 0 ? "+" : "") + margin, 12)}${s.kind === "ai" ? formatUsd(s.costUsd ?? undefined) : "free"}`,
+      `${pad(s.entrant, w)}${pad(kindLabel(s.kind), 10)}${pad(String(s.played), 8)}${pad(`${s.wins}-${s.losses}-${s.draws}`, 10)}${pad(`${pct}%`, 8)}${pad(String(s.hqKills), 10)}${pad((Number(margin) > 0 ? "+" : "") + margin, 12)}${s.kind === "ai" ? formatUsd(s.costUsd ?? undefined) : "free"}`,
     );
   }
   lines.push("", "Head to head (row's wins-losses-draws against the column):");
@@ -166,8 +169,17 @@ function arg(name: string): string | undefined {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const flagsWithValue = new Set(["--games", "--turns", "--delay"]);
+  const flagsWithValue = new Set(["--games", "--turns", "--delay", "--cards"]);
   const specs = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !flagsWithValue.has(all[i - 1]));
+  // --cards <folder>: enter every commander card in it. Cards that call a model join only with --confirm.
+  if (arg("--cards")) {
+    for (const file of findCards(arg("--cards")!)) {
+      let card;
+      try { card = loadCard(file); } catch (err) { console.error(`Skipping ${file}: ${(err as Error).message}`); continue; }
+      if (describeSeat(card).type === "ai" && !process.argv.includes("--confirm")) { console.log(`Skipping ${card.name} (${file}): it calls a model. Add --confirm to include it.`); continue; }
+      specs.push(file);
+    }
+  }
   const games = Number(arg("--games") ?? 4);
   const turns = arg("--turns") ? Number(arg("--turns")) : undefined;
   if (specs.length < 2) {

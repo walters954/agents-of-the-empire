@@ -8,6 +8,7 @@ import { dist } from "./sim.ts";
 import type { View } from "./observe.ts";
 import { CliCommander } from "./cli-commander.ts";
 import { CpuCommander, type CpuLevel } from "./cpu.ts";
+import { AgentCommander } from "./agent-commander.ts";
 import { withCost, type Usage } from "./pricing.ts";
 
 export interface ActionLog {
@@ -30,6 +31,8 @@ export interface TurnContext {
 export interface Commander {
   label: string;
   takeTurn(ctx: TurnContext): Promise<TurnRecord>;
+  /** Called once when the match ends (an outside agent is told the result and its process stops). */
+  close?(result: { winner: string; reason: string }): void;
 }
 
 export interface CommanderConfig {
@@ -42,8 +45,15 @@ export interface CommanderConfig {
    * cpu = rule-based computer player (pick a level). mock = the original two scripted test bots.
    * anthropic = Anthropic API key. gateway = Vercel AI Gateway.
    * claude-cli / codex-cli = the Claude Code or Codex CLI you're signed in to (local testing on your plan).
+   * agent = your own program, any language, over JSON lines (see docs/bring-your-own-commander.md).
    */
-  backend: "cpu" | "mock" | "anthropic" | "gateway" | "claude-cli" | "codex-cli";
+  backend: "cpu" | "mock" | "anthropic" | "gateway" | "claude-cli" | "codex-cli" | "agent";
+  /** For the agent backend: the program to run, e.g. ["node", "agent.mjs"] or ["python3", "agent.py"]. */
+  command?: string[];
+  /** For the agent backend: the folder to run it in (a card's own folder by default). */
+  cwd?: string;
+  /** For the agent backend: how long one turn may take, in milliseconds (default 30000). */
+  turnTimeoutMs?: number;
   /** For the cpu backend: easy, medium or hard. */
   level?: CpuLevel;
   /** Seeds the computer player's small random choices. Set per match by the runner. */
@@ -59,6 +69,7 @@ export interface CommanderConfig {
 export function makeCommander(cfg: CommanderConfig, clientOptions: ConstructorParameters<typeof Anthropic>[0] = {}): Commander {
   if (cfg.backend === "mock") return new ScriptedCommander(cfg);
   if (cfg.backend === "cpu") return new CpuCommander(cfg);
+  if (cfg.backend === "agent") return new AgentCommander(cfg);
   if (cfg.backend === "claude-cli" || cfg.backend === "codex-cli") return new CliCommander(cfg);
   return new ClaudeCommander(cfg, clientOptions);
 }
