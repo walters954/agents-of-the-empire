@@ -43,7 +43,9 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #dc2626; flex: none; animation: pulse 1.5s infinite; }
   .dot.done { background: #22c55e; animation: none; } .dot.stale { background: #6b7280; animation: none; }
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; background: var(--c); border-radius: var(--r, 2px); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .legend canvas { width: 22px; height: 22px; image-rendering: pixelated; }
+  .legend .sw::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; background: var(--c); border-radius: var(--r, 2px); }
   .keys { font-size: 12px; color: var(--muted); }
   header h1 { display: flex; align-items: center; gap: 8px; }
   header h1 img { width: 26px; height: 26px; }
@@ -88,6 +90,8 @@
   <button id="prev" title="Previous (←)">◀</button><button id="play" title="Play / pause (space)">Play</button><button id="next" title="Next (→)">▶</button>
   <label class="muted" title="Animate moves, attacks and deaths"><input type="checkbox" id="anim" /> Animate</label>
   <label class="muted" title="Sound effects"><input type="checkbox" id="sound" /> Sound</label>
+  <label class="muted">Style <select id="style" title="Art style"><option value="pixel">Pixel art</option><option value="vector">Smooth</option><option value="tabletop">Tabletop</option></select></label>
+  <a class="muted" href="/docs/style-options.html" target="_blank" title="Compare the art styles side by side">styles</a>
   <select id="speed" title="Playback speed"><option value="1200">Slow</option><option value="600" selected>Normal</option><option value="250">Fast</option></select>
   <input id="slider" type="range" min="0" value="0" />
   <span id="pos" class="muted"></span>
@@ -104,11 +108,7 @@
       <div id="endscreen" class="overlay"></div>
     </div>
     <div id="timeline" title="Key moments. Click to jump."></div>
-    <div class="legend">
-      <span style="--c:#3b82f6">A</span><span style="--c:#ef4444">B</span>
-      <span style="--c:#9ca3af;--r:50%">circle = worker</span><span style="--c:#9ca3af">square = HQ / barracks</span><span style="--c:#9ca3af;--r:0">triangle = soldier</span>
-      <span style="--c:#eab308;--r:50%">ore</span><span style="--c:#4b5563">wall</span><span style="--c:transparent;outline:2px solid #fbbf24">moved / built this turn</span>
-    </div>
+    <div class="legend" id="legend"></div>
     <div class="card" id="score"></div>
     <div class="keys"><kbd>←</kbd> <kbd>→</kbd> step &nbsp; <kbd>space</kbd> play &nbsp; <kbd>Home</kbd> <kbd>End</kbd> first / last &nbsp; <kbd>Esc</kbd> close a card</div>
   </div>
@@ -124,6 +124,12 @@
 <script type="module">
 import { matchEvents, matchStats, sideName } from "/viewer/events.js";
 import { sfx, setSound } from "/viewer/sound.js";
+import { PIXEL } from "/viewer/art/pixel.js";
+import { VECTOR } from "/viewer/art/vector.js";
+import { TABLETOP } from "/viewer/art/tabletop.js";
+const SKINS = { pixel: PIXEL, vector: VECTOR, tabletop: TABLETOP };
+let style = SKINS[localStorage.getItem("style")] ? localStorage.getItem("style") : "pixel";
+const skin = () => SKINS[style];
 const $ = (id) => document.getElementById(id);
 let story = [], stats = null, introShown = null, endClosed = false, announceTimer = 0;
 const refreshStory = () => { story = matchEvents(replay); stats = matchStats(replay); };
@@ -308,13 +314,13 @@ function show(n) {
   })() : "");
 }
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
-const TEAM = { A: "#3b82f6", B: "#ef4444" }, TEAM_DARK = { A: "#1d4ed8", B: "#b91c1c" };
 /** Animates from the state before a turn to the state after it. */
 function play(before, frame) {
   cancelAnimationFrame(raf);
   const ms = Math.min(700, Math.max(250, Number($("speed").value) * 0.8)), t0 = performance.now();
   const tick = (now) => {
     const t = Math.min(1, (now - t0) / ms);
+    idleBusy = t < 1;
     draw(frame.state, frame, { before, t });
     if (t < 1) raf = requestAnimationFrame(tick);
   };
@@ -333,79 +339,78 @@ function draw(st, frame, anim) {
   const now = new Map([...st.units, ...st.buildings].map((x) => [x.id, x]));
   const px = (x) => x * cell + cell / 2;
 
-  // Ground: checkerboard tiles and grid.
-  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) { g.fillStyle = (x + y) % 2 ? "#1c2130" : "#1f2534"; g.fillRect(x * cell, y * cell, cell, cell); }
-  for (const w of st.walls) {
-    g.fillStyle = "#3f4756"; roundRect(g, w.x * cell + 3, w.y * cell + 3, cell - 6, cell - 6, 6); g.fill();
-    g.fillStyle = "#4b5563"; roundRect(g, w.x * cell + 3, w.y * cell + 3, cell - 6, cell - 12, 6); g.fill();
-  }
+  const time = performance.now(), sk = skin();
+  g.imageSmoothingEnabled = false;
+  sk.ground(g, n, cell);
+  for (const w of st.walls) sk.wall(g, w, cell);
   for (const o of st.ore) {
-    const r = cell * (o.amount > 0 ? 0.14 + 0.08 * Math.min(1, o.amount / 30) : 0.08);
-    g.save(); g.translate(px(o.x), px(o.y)); g.rotate(Math.PI / 4);
-    g.shadowColor = "#eab308"; g.shadowBlur = o.amount > 0 ? 10 : 0;
-    g.fillStyle = o.amount > 0 ? "#eab308" : "#57534e"; g.fillRect(-r, -r, r * 2, r * 2); g.restore();
-    if (!vis || vis.has(`${o.x},${o.y}`)) { g.fillStyle = "#a3a3a3"; g.font = "10px system-ui"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 12); }
+    sk.ore(g, o, cell, time);
+    if (!vis || vis.has(`${o.x},${o.y}`)) { g.fillStyle = sk.name === "tabletop" ? "#3b2a1a" : "#e5e7eb"; g.font = "bold 10px ui-monospace, monospace"; g.fillText(o.amount, o.x * cell + 3, o.y * cell + 11); }
   }
 
   // Buildings.
   for (const b of st.buildings.filter(seen)) {
     const fresh = before && !old.has(b.id);
-    g.globalAlpha = fresh ? e : 1;
     const hit = before && old.get(b.id) && old.get(b.id).hp > b.hp;
     const shake = hit && t < 0.6 ? Math.sin(t * 60) * 2 * (1 - t) : 0;
-    g.shadowColor = TEAM[b.owner]; g.shadowBlur = 12;
-    g.fillStyle = TEAM_DARK[b.owner]; roundRect(g, b.x * cell + 5 + shake, b.y * cell + 5, cell - 10, cell - 10, 6); g.fill();
-    g.shadowBlur = 0;
-    g.fillStyle = TEAM[b.owner]; roundRect(g, b.x * cell + 8 + shake, b.y * cell + 8, cell - 16, cell - 18, 4); g.fill();
-    g.fillStyle = "#fff"; g.font = "bold 13px system-ui"; g.textAlign = "center";
-    g.fillText(b.kind === "hq" ? "HQ" : "BK", px(b.x) + shake, px(b.y) + 3); g.textAlign = "start";
-    bar(g, b.x * cell, b.y * cell, cell, b.hp / replay.rules.buildings[b.kind].hp);
-    g.globalAlpha = 1;
+    // A new building rises out of the ground.
+    if (fresh) { g.save(); g.beginPath(); g.rect(b.x * cell, b.y * cell + cell * (1 - e), cell, cell * e); g.clip(); }
+    sk.building(g, b, cell, { shake, alpha: 1 });
+    if (fresh) g.restore();
+    if (hit && t < 0.4) { g.fillStyle = `rgba(255,255,255,${0.5 * (1 - t / 0.4)})`; g.fillRect(b.x * cell + 4, b.y * cell + 4, cell - 8, cell - 8); }
+    sk.bar(g, b.x * cell, b.y * cell, cell, b.hp / replay.rules.buildings[b.kind].hp);
   }
 
-  // Units: slide from the old tile to the new one.
+  // Units: slide from the old tile to the new one, stepping as they walk; idle units shuffle in place.
+  const idle = Math.floor(time / 450);
   for (const u of st.units.filter(seen)) {
     const was = old.get(u.id);
+    const moving = was && (was.x !== u.x || was.y !== u.y) && t < 1;
     const x = was ? was.x + (u.x - was.x) * e : u.x, y = was ? was.y + (u.y - was.y) * e : u.y;
-    const hop = was && (was.x !== u.x || was.y !== u.y) ? Math.sin(e * Math.PI) * cell * 0.12 : 0;
-    g.globalAlpha = before && !was ? e : 1;
-    unit(g, u.kind, u.owner, x * cell, y * cell - hop, cell, before && was && was.hp > u.hp && t < 0.5);
-    bar(g, x * cell, y * cell - hop, cell, u.hp / replay.rules.units[u.kind].hp);
-    g.globalAlpha = 1;
+    const hop = moving ? Math.abs(Math.sin(e * Math.PI * 2)) * cell * 0.08 : 0;
+    const stepN = moving ? Math.floor(e * 6) : idle + Number(u.id.replace(/\D/g, "") || 0);
+    // A lunge toward the target when this unit attacks.
+    const atk = before && frame.record.actions.find((a) => a.tool === "attack" && a.input.unit_id === u.id && a.result.startsWith("ok"));
+    const tgt = atk && (old.get(atk.input.target_id) ?? now.get(atk.input.target_id));
+    const lunge = tgt && t < 0.5 ? Math.sin((t / 0.5) * Math.PI) * cell * 0.22 : 0;
+    const dx = tgt ? Math.sign(tgt.x - u.x) * lunge : 0, dy = tgt ? Math.sign(tgt.y - u.y) * lunge : 0;
+    const flash = before && was && was.hp > u.hp && t > 0.25 && t < 0.6;
+    sk.unit(g, u.kind, u.owner, x * cell + dx, y * cell - hop + dy, cell, { flash, step: stepN, alpha: before && !was ? e : 1 });
+    sk.bar(g, x * cell + dx, y * cell - hop + dy, cell, u.hp / replay.rules.units[u.kind].hp);
   }
 
   if (before) {
-    // Attacks: a strike from the attacker to its target, then the damage number floats up.
+    // Attacks: a slash on the target, then the damage number floats up.
     for (const a of frame.record.actions) {
       if (a.tool !== "attack" || !a.result.startsWith("ok")) continue;
       const from = now.get(a.input.unit_id) ?? old.get(a.input.unit_id), to = old.get(a.input.target_id) ?? now.get(a.input.target_id);
       if (!from || !to || !seen(from) || !(seen(to) || !vis)) continue;
-      const k = Math.min(1, t / 0.45);
-      if (t < 0.7) {
-        g.strokeStyle = TEAM[from.owner]; g.lineWidth = 3; g.globalAlpha = 1 - t / 0.7;
-        g.beginPath(); g.moveTo(px(from.x), px(from.y)); g.lineTo(px(from.x) + (px(to.x) - px(from.x)) * k, px(from.y) + (px(to.y) - px(from.y)) * k); g.stroke();
-        g.globalAlpha = 1; g.lineWidth = 1;
+      if (t > 0.2 && t < 0.6) {
+        if (sk.name === "pixel") sk.slash(g, to.x * cell, to.y * cell, cell, 1 - (t - 0.2) / 0.4);
+        else {
+          g.strokeStyle = from.owner === "A" ? "#93c5fd" : "#fca5a5"; g.lineWidth = 3; g.globalAlpha = 1 - (t - 0.2) / 0.4;
+          g.beginPath(); g.moveTo(to.x * cell + cell * 0.25, to.y * cell + cell * 0.75); g.lineTo(to.x * cell + cell * 0.75, to.y * cell + cell * 0.25); g.stroke();
+          g.globalAlpha = 1; g.lineWidth = 1;
+        }
       }
       const dmg = (old.get(to.id)?.hp ?? 0) - (now.get(to.id)?.hp ?? 0);
       if (dmg > 0 && t > 0.35) {
-        g.globalAlpha = 1 - (t - 0.35) / 0.65; g.fillStyle = "#fde047"; g.font = "bold 15px system-ui"; g.textAlign = "center";
-        g.fillText(`-${dmg}`, px(to.x), px(to.y) - cell * 0.3 - (t - 0.35) * cell * 0.6); g.textAlign = "start"; g.globalAlpha = 1;
+        g.globalAlpha = 1 - (t - 0.35) / 0.65; g.font = "bold 16px ui-monospace, monospace"; g.textAlign = "center";
+        g.fillStyle = "#12141b"; g.fillText(`-${dmg}`, px(to.x) + 1, px(to.y) - cell * 0.3 - (t - 0.35) * cell * 0.6 + 1);
+        g.fillStyle = "#fde047"; g.fillText(`-${dmg}`, px(to.x), px(to.y) - cell * 0.3 - (t - 0.35) * cell * 0.6); g.textAlign = "start"; g.globalAlpha = 1;
       }
     }
-    // Deaths: what was there before and is gone now bursts and fades.
+    // Deaths: the unit flashes and falls, then debris flies out. A destroyed building collapses.
     for (const [id, x] of old) {
       if (now.has(id) || !seen(x)) continue;
-      const r = cell * (0.2 + 0.5 * e);
-      g.globalAlpha = 1 - e;
-      if ("acted" in x && x.kind in replay.rules.units) unit(g, x.kind, x.owner, x.x * cell, x.y * cell, cell, true);
-      g.strokeStyle = "#f97316"; g.lineWidth = 3; g.beginPath(); g.arc(px(x.x), px(x.y), r, 0, 7); g.stroke();
-      g.fillStyle = "#fbbf24";
-      for (let k = 0; k < 8; k++) { const ang = (k / 8) * Math.PI * 2; g.fillRect(px(x.x) + Math.cos(ang) * r - 2, px(x.y) + Math.sin(ang) * r - 2, 4, 4); }
-      g.globalAlpha = 1; g.lineWidth = 1;
+      const isUnit = x.kind in replay.rules.units;
+      if (isUnit && t < 0.5) sk.unit(g, x.kind, x.owner, x.x * cell, x.y * cell + t * cell * 0.3, cell, { flash: true, alpha: 1 - t * 2 });
+      if (!isUnit && t < 0.8) { g.save(); g.beginPath(); g.rect(x.x * cell, x.y * cell + cell * e, cell, cell * (1 - e)); g.clip(); sk.building(g, x, cell, { shake: Math.sin(t * 70) * 3 }); g.restore(); }
+      g.globalAlpha = 1 - e; sk.burst(g, px(x.x), px(x.y), cell * (isUnit ? 1 : 1.6), e); g.globalAlpha = 1;
     }
   }
 
-  if (vis) fog(g, vis, n, cell);
+  if (vis) sk.fog(g, vis, n, cell);
   // Outline the tiles this turn's player moved to or built on.
   for (const a of frame?.record.actions ?? []) {
     if (a.input?.x == null || !a.result.startsWith("ok")) continue;
@@ -510,26 +515,6 @@ function showEnd() {
   $("again").onclick = () => { $("endscreen").classList.remove("on"); endClosed = false; show(0); startPlay(); };
   $("closeend").onclick = () => { endClosed = true; $("endscreen").classList.remove("on"); };
 }
-function unit(g, kind, owner, x, y, cell, flash) {
-  const cx = x + cell / 2, cy = y + cell / 2;
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(cx, y + cell - 9, cell * 0.24, cell * 0.07, 0, 0, 7); g.fill();
-  g.fillStyle = flash ? "#fff" : TEAM[owner]; g.strokeStyle = TEAM_DARK[owner]; g.lineWidth = 2;
-  g.beginPath();
-  if (kind === "worker") g.arc(cx, cy, cell * 0.22, 0, 7);
-  else { g.moveTo(cx, y + 8); g.lineTo(x + cell - 9, y + cell - 12); g.lineTo(x + 9, y + cell - 12); g.closePath(); }
-  g.fill(); g.stroke(); g.lineWidth = 1;
-  if (kind === "worker") { g.fillStyle = "rgba(255,255,255,0.8)"; g.fillRect(cx - 3, cy - 3, 6, 6); }
-}
-function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-function fog(g, vis, n, cell) {
-  g.fillStyle = "rgba(5, 7, 12, 0.62)";
-  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (!vis.has(`${x},${y}`)) g.fillRect(x * cell, y * cell, cell, cell);
-}
-function bar(g, x, y, cell, frac) {
-  g.fillStyle = "#0b0d12"; g.fillRect(x + 6, y + cell - 7, cell - 12, 4);
-  g.fillStyle = frac > 0.6 ? "#22c55e" : frac > 0.3 ? "#eab308" : "#ef4444"; g.fillRect(x + 6, y + cell - 7, (cell - 12) * Math.max(0, frac), 4);
-}
-
 document.addEventListener("toggle", (e) => { if (e.target.id === "obs") obsOpen = e.target.open; }, true);
 const step = (d) => { const list = visibleFrames(), k = list.indexOf(i); show(list[Math.max(0, Math.min(list.length - 1, k + d))] ?? 0); };
 const atEnd = () => { const list = visibleFrames(); return i >= list[list.length - 1]; };
@@ -544,6 +529,28 @@ $("pov").onchange = (e) => {
 };
 $("file").onchange = (e) => load(e.target.value, { manual: true });
 $("sound").onchange = (e) => setSound(e.target.checked);
+$("style").value = style;
+$("style").onchange = (e) => { style = e.target.value; localStorage.setItem("style", style); redraw(); legend(); };
+/** The legend, drawn with the current art style. */
+function legend() {
+  const items = [["worker", "A", "Worker"], ["soldier", "A", "Soldier"], ["hq", "A", "HQ"], ["barracks", "A", "Barracks"], ["ore", null, "Ore"], ["wall", null, "Wall"]];
+  $("legend").innerHTML = `<span class="sw" style="--c:#3b82f6">Player A</span><span class="sw" style="--c:#ef4444">Player B</span>` +
+    items.map(([k, , label]) => `<span><canvas data-k="${k}" width="56" height="56"></canvas>${label}</span>`).join("") +
+    `<span class="sw" style="--c:transparent;outline:2px solid #fbbf24">moved / built this turn</span>`;
+  for (const c of document.querySelectorAll("#legend canvas")) {
+    const g = c.getContext("2d"), k = c.dataset.k, sk = skin();
+    g.imageSmoothingEnabled = false;
+    if (k === "worker" || k === "soldier") sk.unit(g, k, "A", 0, 0, 56, { step: 0 });
+    else if (k === "hq" || k === "barracks") sk.building(g, { kind: k, owner: "A", x: 0, y: 0 }, 56);
+    else if (k === "ore") sk.ore(g, { x: 0, y: 0, amount: 20 }, 56, 0);
+    else sk.wall(g, { x: 0, y: 0 }, 56);
+  }
+}
+legend();
+// Idle animation: when nothing is animating, redraw a few times a second so units shuffle and ore shimmers.
+let idleBusy = false;
+function redraw() { if (replay?.frames[i]) draw(replay.frames[i].state, replay.frames[i]); }
+setInterval(() => { if (!idleBusy && animate && !document.hidden) redraw(); }, 450);
 $("routine").onchange = () => renderFeed();
 $("anim").checked = animate;
 $("anim").onchange = (e) => { animate = e.target.checked; localStorage.setItem("animate", animate ? "1" : "0"); };

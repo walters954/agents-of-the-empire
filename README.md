@@ -51,6 +51,8 @@ Opening a match shows an intro card with both sides, what's playing each one (AI
 - **Sound:** tick Sound for effects (moves, hits, deaths, a falling building, an alarm when an HQ is hit, a fanfare at the end).
 - **End screen:** the winner, side-by-side stats (units taken down, buildings destroyed, damage, losses, biggest army, ore, orders, rejected moves, cost) and the MVP unit.
 
+**Art styles:** the board is drawn in detailed pixel art by default (`viewer/art/pixel.js`). The Style menu switches to a smooth vector look or a tabletop look, and [docs/style-options.html](docs/style-options.html) (open it from the viewer's "styles" link) shows all three side by side. Each style is one file with the same drawing functions, so a new style is one new file.
+
 Art and sound are all made for this project; see [ASSETS.md](ASSETS.md).
 
 ### Send orders during a match

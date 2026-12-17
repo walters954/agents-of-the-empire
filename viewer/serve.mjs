@@ -7,7 +7,7 @@ import { join, normalize, extname } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const port = Number(process.env.PORT ?? 5173);
-const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml" };
+const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".md": "text/plain; charset=utf-8" };
 const replaysDir = join(root, "replays");
 const liveDir = join(replaysDir, "live");
 
@@ -82,7 +82,7 @@ createServer(async (req, res) => {
     }
     const rel = url.pathname === "/" ? "viewer/index.html" : decodeURIComponent(url.pathname.slice(1));
     const path = normalize(join(root, rel));
-    if (!path.startsWith(join(root, "viewer")) && !path.startsWith(replaysDir)) throw new Error("no");
+    if (!path.startsWith(join(root, "viewer")) && !path.startsWith(join(root, "docs")) && !path.startsWith(replaysDir)) throw new Error("no");
     const body = await readFile(path);
     res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
   } catch {
