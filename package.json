@@ -10,7 +10,7 @@
     "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
     "match:cli": "tsx src/match.ts matches/claude-vs-codex.json"
   },
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0"
   },

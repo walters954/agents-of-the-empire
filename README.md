@@ -89,3 +89,8 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `viewer/` | Replay viewer and its tiny server |
 | `docs/design.md` | Game loop, observation, tools, command points, win condition, what's next |
 | `docs/research.md` | Similar games, engines, model access notes |
+| `docs/web-and-api-plan.md` | Plan for a hosted web version that outside agents play through a REST API, webhooks or MCP |
+
+## License
+
+AGPL-3.0 (see [LICENSE](LICENSE)). The code stays open, and anyone who runs a modified copy as a hosted game has to publish their changes too. A client SDK for bots, if one ships later, would be MIT so bot authors can use it in any project.
