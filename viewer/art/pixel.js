@@ -254,14 +254,25 @@ export const PIXEL = {
   ore(g, o, cell, time = 0) {
     blit(g, o.amount > 0 ? ORE[Math.floor(time / 600 + o.x + o.y) % 2] : ORE_EMPTY, "N", o.x * cell, o.y * cell + cell * 0.2, cell);
   },
-  building(g, b, cell, { shake = 0, alpha = 1 } = {}) {
-    blit(g, b.kind === "hq" ? HQ : BARRACKS, b.owner, b.x * cell + shake, b.y * cell, cell, { alpha });
+  building(g, b, cell, { shake = 0, alpha = 1, hpFrac = 1, time = 0 } = {}) {
+    const x = b.x * cell + shake, y = b.y * cell, p = cell / SIZE;
+    blit(g, b.kind === "hq" ? HQ : BARRACKS, b.owner, x, y, cell, { alpha });
+    if (hpFrac >= 0.6) return;
+    // Damage: cracks below 60%, then smoke and fire below 30%.
+    g.fillStyle = "#12141b";
+    for (const [cx, cy] of [[4, 6], [5, 7], [5, 8], [6, 9], [9, 4], [10, 5]]) g.fillRect(x + cx * p, y + cy * p, p, p);
+    if (hpFrac >= 0.3) return;
+    const f = Math.floor(time / 180) % 3;
+    g.fillStyle = ["#f97316", "#fbbf24", "#ef4444"][f];
+    g.fillRect(x + 9 * p, y + (3 - (f % 2)) * p, p * 2, p * 2);
+    g.fillStyle = "rgba(120,120,130,0.7)";
+    for (let k = 0; k < 3; k++) g.fillRect(x + (9 + k - f) * p, y + (1 - k) * p - (time / 60) % (p * 3), p * 2, p * 2);
   },
-  unit(g, kind, owner, x, y, cell, { flash = false, step = 0, alpha = 1 } = {}) {
+  unit(g, kind, owner, x, y, cell, { flash = false, step = 0, alpha = 1, face = 0 } = {}) {
     const frames = kind === "worker" ? WORKER : SOLDIER;
     // Shadow, then the sprite. B faces left so the two sides face each other.
     g.fillStyle = "rgba(0,0,0,0.3)"; g.fillRect(x + cell * 0.25, y + cell - 6, cell * 0.5, 4);
-    blit(g, frames[step % 2], owner, x, y, cell, { flash, flip: owner === "B", alpha });
+    blit(g, frames[step % 2], owner, x, y, cell, { flash, flip: face ? face < 0 : owner === "B", alpha });
   },
   slash(g, x, y, cell, alpha) { blit(g, SLASH, "N", x, y, cell, { alpha }); },
   /** Fog as a pixel dither: a dark wash plus a checker of darker pixels. */

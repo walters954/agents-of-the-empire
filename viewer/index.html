@@ -357,7 +357,7 @@ function draw(st, frame, anim) {
     const shake = hit && t < 0.6 ? Math.sin(t * 60) * 2 * (1 - t) : 0;
     // A new building rises out of the ground.
     if (fresh) { g.save(); g.beginPath(); g.rect(b.x * cell, b.y * cell + cell * (1 - e), cell, cell * e); g.clip(); }
-    sk.building(g, b, cell, { shake, alpha: 1 });
+    sk.building(g, b, cell, { shake, alpha: 1, hpFrac: b.hp / replay.rules.buildings[b.kind].hp, time });
     if (fresh) g.restore();
     if (hit && t < 0.4) { g.fillStyle = `rgba(255,255,255,${0.5 * (1 - t / 0.4)})`; g.fillRect(b.x * cell + 4, b.y * cell + 4, cell - 8, cell - 8); }
     sk.bar(g, b.x * cell, b.y * cell, cell, b.hp / replay.rules.buildings[b.kind].hp);
@@ -377,7 +377,9 @@ function draw(st, frame, anim) {
     const lunge = tgt && t < 0.5 ? Math.sin((t / 0.5) * Math.PI) * cell * 0.22 : 0;
     const dx = tgt ? Math.sign(tgt.x - u.x) * lunge : 0, dy = tgt ? Math.sign(tgt.y - u.y) * lunge : 0;
     const flash = before && was && was.hp > u.hp && t > 0.25 && t < 0.6;
-    sk.unit(g, u.kind, u.owner, x * cell + dx, y * cell - hop + dy, cell, { flash, step: stepN, alpha: before && !was ? e : 1 });
+    // Face the way it's walking or striking; otherwise face the enemy side.
+    const face = tgt ? Math.sign(tgt.x - u.x) : moving ? Math.sign(u.x - was.x) : 0;
+    sk.unit(g, u.kind, u.owner, x * cell + dx, y * cell - hop + dy, cell, { flash, step: stepN, alpha: before && !was ? e : 1, face });
     sk.bar(g, x * cell + dx, y * cell - hop + dy, cell, u.hp / replay.rules.units[u.kind].hp);
   }
 
@@ -413,6 +415,15 @@ function draw(st, frame, anim) {
   }
 
   if (vis) sk.fog(g, vis, n, cell);
+  // Round banner: whose turn this was.
+  if (frame) {
+    const who = (replay.commanders?.[frame.player] ?? frame.player).replace(/ \[.*\]$/, "");
+    const text = `ROUND ${frame.turn} · ${who.toUpperCase()}`;
+    g.font = "bold 12px ui-monospace, monospace";
+    const w = g.measureText(text).width + 16;
+    g.fillStyle = "rgba(10,12,18,0.75)"; g.fillRect(c.width / 2 - w / 2, 4, w, 20);
+    g.fillStyle = frame.player === "A" ? "#93c5fd" : "#fca5a5"; g.textAlign = "center"; g.fillText(text, c.width / 2, 18); g.textAlign = "start";
+  }
   // Outline the tiles this turn's player moved to or built on.
   for (const a of frame?.record.actions ?? []) {
     if (a.input?.x == null || !a.result.startsWith("ok")) continue;
