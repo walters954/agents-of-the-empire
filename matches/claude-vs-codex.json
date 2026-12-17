@@ -1,0 +1,24 @@
+{
+  "title": "Claude Code vs Codex, same orders (runs on your own plans)",
+  "maxTurns": 20,
+  "commanders": {
+    "A": {
+      "name": "Claude",
+      "backend": "claude-cli",
+      "model": "sonnet",
+      "effort": "low",
+      "prompt": "Balanced and adaptable. Grow to four workers, build a barracks, then push the enemy HQ with soldiers once you have three. Protect your workers."
+    },
+    "B": {
+      "name": "Codex",
+      "backend": "codex-cli",
+      "prompt": "Balanced and adaptable. Grow to four workers, build a barracks, then push the enemy HQ with soldiers once you have three. Protect your workers."
+    }
+  },
+  "orders": [
+    { "turn": 8, "player": "A", "text": "Scout the center ore with one soldier." },
+    { "turn": 8, "player": "B", "text": "Scout the center ore with one soldier." },
+    { "turn": 14, "player": "A", "text": "Attack their HQ with everything." },
+    { "turn": 14, "player": "B", "text": "Attack their HQ with everything." }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "title": "Claude commander vs scripted economist",
+  "maxTurns": 25,
+  "commanders": {
+    "A": {
+      "name": "The Gambler",
+      "backend": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "prompt": "You are a bold, slightly reckless general who loves an early strike. Mission: take the center ore, then hit the enemy HQ before turn 20. You taunt your opponent in your notes."
+    },
+    "B": { "name": "Slow Builder", "backend": "mock", "style": "economist", "prompt": "Grow the economy, then attack with a big army." }
+  },
+  "orders": [
+    { "turn": 8, "player": "A", "text": "Pull your workers back to the home ore, scouts saw soldiers." }
+  ]
+}

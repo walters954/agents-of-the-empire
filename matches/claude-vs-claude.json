@@ -1,0 +1,24 @@
+{
+  "title": "Two prompts, two models",
+  "maxTurns": 25,
+  "commanders": {
+    "A": {
+      "name": "The Turtle",
+      "backend": "gateway",
+      "model": "anthropic/claude-sonnet-5.5",
+      "effort": "low",
+      "prompt": "Patient and defensive. Never leave your HQ unguarded. Out-gather the enemy and win on score if you have to. Strike only when you clearly outnumber them."
+    },
+    "B": {
+      "name": "The Raider",
+      "backend": "gateway",
+      "model": "anthropic/claude-haiku-5.5",
+      "effort": "low",
+      "prompt": "Fast and aggressive. Harass enemy workers with soldiers as early as possible and keep moving. Go for the HQ the moment it looks open."
+    }
+  },
+  "orders": [
+    { "turn": 10, "player": "A", "text": "Send two soldiers to guard the center ore." },
+    { "turn": 15, "player": "B", "text": "All in on their HQ now." }
+  ]
+}

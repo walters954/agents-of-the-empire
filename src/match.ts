@@ -1,0 +1,134 @@
+// Runs one match between two commanders and writes a replay file.
+// Usage: npm run match -- [config.json] [--a-model X] [--b-model Y] [--turns N] [--quiet]
+
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { RULES, type PlayerId } from "./rules.ts";
+import { newGame, startTurn, applyAction, decideOnTime, snapshot, score, type GameState } from "./sim.ts";
+import { buildView, renderObservation, renderMap } from "./observe.ts";
+import { makeCommander, type CommanderConfig, type TurnRecord } from "./commanders.ts";
+import { toAction } from "./tools.ts";
+import { CostTally, formatUsd } from "./pricing.ts";
+
+export interface MatchConfig {
+  title?: string;
+  maxTurns?: number;
+  commanders: Record<PlayerId, CommanderConfig>;
+  /** Mid-match orders from the human players. Each costs command points. */
+  orders?: { turn: number; player: PlayerId; text: string }[];
+}
+
+export interface Frame {
+  turn: number;
+  player: PlayerId;
+  observation: string;
+  record: TurnRecord;
+  state: ReturnType<typeof snapshot>;
+}
+
+export async function runMatch(cfg: MatchConfig, opts: { quiet?: boolean; clientOptions?: Parameters<typeof makeCommander>[1] } = {}) {
+  const say = (s: string) => !opts.quiet && console.log(s);
+  const maxTurns = cfg.maxTurns ?? RULES.maxTurns;
+  const s: GameState = newGame();
+  const commanders = { A: makeCommander(cfg.commanders.A, opts.clientOptions), B: makeCommander(cfg.commanders.B, opts.clientOptions) };
+  const lastSeen: Record<PlayerId, number> = { A: 0, B: 0 };
+  const frames: Frame[] = [];
+  const usage = { A: new CostTally(), B: new CostTally() };
+
+  say(`\n=== ${cfg.title ?? "Match"} ===`);
+  say(`A: ${commanders.A.label}\nB: ${commanders.B.label}\n`);
+
+  for (; s.turn <= maxTurns && !s.winner; s.turn++) {
+    // Alternate who goes first each round so neither side always moves first.
+    const order: PlayerId[] = s.turn % 2 === 1 ? ["A", "B"] : ["B", "A"];
+    for (const p of order) {
+      if (s.winner) break;
+      startTurn(s, p);
+
+      // Deliver human orders that are due, paying command points.
+      const orders: string[] = [];
+      for (const o of (cfg.orders ?? []).filter((o) => o.player === p && o.turn === s.turn)) {
+        if (s.players[p].cp >= RULES.cpPerOrder) {
+          s.players[p].cp -= RULES.cpPerOrder;
+          orders.push(o.text);
+        } else say(`  (order for ${p} dropped: not enough command points) "${o.text}"`);
+      }
+
+      if (cfg.commanders[p].backend.endsWith("-cli")) say(`... round ${s.turn}, ${p} (${commanders[p].label}) is thinking`);
+      const view = buildView(s, p, lastSeen[p], orders);
+      lastSeen[p] = s.events.length;
+      const observation = renderObservation(s, view);
+      const record = await commanders[p].takeTurn({
+        observation,
+        view,
+        act: (tool, input) => {
+          const a = toAction(tool, input);
+          if (!a) return `error: unknown tool ${tool}`;
+          if (a.type === "end_turn") return "ok: turn ended";
+          if (a.type === "set_plan") {
+            s.players[p].plan = a.plan;
+            return "ok: plan saved";
+          }
+          return applyAction(s, p, a);
+        },
+      });
+      if (record.usage) usage[p].add(record.usage);
+      frames.push({ turn: s.turn, player: p, observation, record, state: snapshot(s) });
+
+      const cost = record.usage ? ` · ${formatUsd(record.usage.costUsd)}${record.usage.costSource === "estimated" ? " est" : ""} (total ${formatUsd(usage[p].pricedTurns ? usage[p].costUsd : undefined)})` : "";
+      say(`--- Turn ${s.turn} · ${p} (${commanders[p].label}) · ore ${s.players[p].ore} · cp ${s.players[p].cp}${cost}`);
+      if (orders.length) say(`  ORDERS: ${orders.map((o) => `"${o}"`).join(", ")}`);
+      for (const t of record.thoughts) say(`  💭 ${t.replace(/\n+/g, " ").slice(0, 400)}`);
+      for (const a of record.actions) if (a.tool !== "end_turn") say(`  > ${a.tool}(${JSON.stringify(a.input)}) -> ${a.result}`);
+      if (record.error) say(`  !! ${record.error}`);
+    }
+  }
+  s.turn = Math.min(s.turn, maxTurns);
+  decideOnTime(s);
+
+  say(`\nFinal board (no fog, uppercase = A, lowercase = B):\n${renderMap(s, "A", true)}`);
+  say(`\nResult: ${s.winner === "draw" ? "draw" : `${s.winner} wins`} (${s.winReason}). Score A ${score(s, "A")} / B ${score(s, "B")}`);
+  if (usage.A.turns + usage.B.turns > 0) {
+    say(`\nCost (API list price; CLI turns on a subscription aren't billed this):`);
+    for (const p of ["A", "B"] as const) {
+      if (!usage[p].turns) continue;
+      say(`  ${p} ${commanders[p].label}: ${usage[p].summary(commanders[p].label)} · ${usage[p].tokens()}`);
+    }
+    if (usage.A.pricedTurns && usage.B.pricedTurns) say(`  Match total: ${formatUsd(usage.A.costUsd + usage.B.costUsd)}`);
+  }
+
+  const replay = {
+    title: cfg.title ?? "Match",
+    createdAt: new Date().toISOString(),
+    rules: RULES,
+    commanders: { A: commanders.A.label, B: commanders.B.label },
+    prompts: { A: cfg.commanders.A.prompt, B: cfg.commanders.B.prompt },
+    winner: s.winner,
+    winReason: s.winReason,
+    usage: { A: usage.A.toJSON(), B: usage.B.toJSON() },
+    frames,
+  };
+  return replay;
+}
+
+// --- CLI ---------------------------------------------------------------------
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i > -1 ? process.argv[i + 1] : undefined;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const file = process.argv.slice(2).find((a, i, all) => a.endsWith(".json") && !all[i - 1]?.startsWith("--")) ?? "matches/mock-vs-mock.json";
+  const cfg: MatchConfig = JSON.parse(readFileSync(file, "utf8"));
+  if (arg("--a-model")) cfg.commanders.A.model = arg("--a-model");
+  if (arg("--b-model")) cfg.commanders.B.model = arg("--b-model");
+  if (arg("--a-backend")) cfg.commanders.A.backend = arg("--a-backend") as CommanderConfig["backend"];
+  if (arg("--b-backend")) cfg.commanders.B.backend = arg("--b-backend") as CommanderConfig["backend"];
+  if (arg("--turns")) cfg.maxTurns = Number(arg("--turns"));
+  const replay = await runMatch(cfg, { quiet: process.argv.includes("--quiet") });
+  mkdirSync("replays", { recursive: true });
+  const stamp = replay.createdAt.replace(/[:.]/g, "-");
+  writeFileSync(`replays/${stamp}.json`, JSON.stringify(replay, null, 1));
+  writeFileSync("replays/latest.json", JSON.stringify(replay, null, 1));
+  console.log(`\nReplay saved: replays/${stamp}.json (and replays/latest.json). Watch it with: npm run view`);
+}

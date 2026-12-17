@@ -1,0 +1,27 @@
+{
+  "name": "prompt-commanders",
+  "version": "1.0.0",
+  "description": "Proof of concept: AI commanders play a turn-based strategy match; humans write the prompts.",
+  "scripts": {
+    "match": "tsx src/match.ts",
+    "view": "node viewer/serve.mjs",
+    "typecheck": "tsc -p .",
+    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts",
+    "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
+    "match:cli": "tsx src/match.ts matches/claude-vs-codex.json"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

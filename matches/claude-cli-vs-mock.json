@@ -1,0 +1,14 @@
+{
+  "title": "Claude Code vs scripted economist (runs on your Claude plan)",
+  "maxTurns": 10,
+  "commanders": {
+    "A": {
+      "name": "The Gambler",
+      "backend": "claude-cli",
+      "model": "sonnet",
+      "effort": "low",
+      "prompt": "A bold, slightly reckless general who loves an early strike. Take the center ore, then hit the enemy HQ as soon as you can."
+    },
+    "B": { "name": "Slow Builder", "backend": "mock", "style": "economist", "prompt": "Grow the economy, then attack with a big army." }
+  }
+}

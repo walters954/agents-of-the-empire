@@ -1,0 +1,10 @@
+{
+  "title": "Scripted rusher vs scripted economist (no API key needed)",
+  "commanders": {
+    "A": { "name": "Red Rush", "backend": "mock", "style": "rusher", "prompt": "Build a barracks fast and keep pressure on." },
+    "B": { "name": "Slow Builder", "backend": "mock", "style": "economist", "prompt": "Grow the economy, then attack with a big army." }
+  },
+  "orders": [
+    { "turn": 12, "player": "B", "text": "They're thin. Attack now with everything." }
+  ]
+}
