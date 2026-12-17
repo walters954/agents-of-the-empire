@@ -19,6 +19,10 @@
   .err { color: #fbbf24; }
   button, select { background: #252a36; color: var(--text); border: 1px solid #333a48; border-radius: 4px; padding: 4px 10px; }
   input[type=range] { width: 260px; }
+  .live { background: #dc2626; color: #fff; border-radius: 4px; padding: 1px 8px; font-weight: 600; font-size: 12px; display: none; }
+  .live.on { display: inline-block; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 50% { opacity: 0.5; } }
+  .cost { color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -28,6 +32,7 @@
   <button id="prev">◀</button><button id="play">Play</button><button id="next">▶</button>
   <input id="slider" type="range" min="0" value="0" />
   <span id="pos" class="muted"></span>
+  <span id="live" class="live">LIVE</span>
 </header>
 <main>
   <div>
@@ -43,21 +48,54 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-let replay, i = 0, timer = null;
+let replay, i = 0, timer = null, poll = null;
+const usd = (n) => (n == null ? "" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 
 async function loadList() {
   const files = await (await fetch("/replays/")).json();
   $("file").innerHTML = files.map((f) => `<option>${esc(f)}</option>`).join("");
-  await load(files.includes("latest.json") ? "latest.json" : files[0]);
+  // A match that's still running wins; otherwise the last finished one.
+  let pick = files.includes("latest.json") ? "latest.json" : files[0];
+  if (files.includes("live.json")) {
+    const live = await fetchReplay("live.json").catch(() => null);
+    if (live && live.finished === false) pick = "live.json";
+  }
+  if (pick) await load(pick);
+  else $("turn").textContent = "No replays yet. Run a match: npm run match -- --delay 500";
+}
+async function fetchReplay(name) {
+  return (await fetch(`/replays/${name}`, { cache: "no-store" })).json();
 }
 async function load(name) {
   $("file").value = name;
-  replay = await (await fetch(`/replays/${name}`)).json();
-  $("slider").max = replay.frames.length - 1;
+  clearInterval(poll);
+  replay = await fetchReplay(name);
+  render(0);
+  // Live mode: while the match is still running, check for new turns every second and follow the newest one.
+  if (replay.finished === false) {
+    $("live").classList.add("on");
+    if (replay.frames.length) show(replay.frames.length - 1);
+    poll = setInterval(async () => {
+      const next = await fetchReplay(name).catch(() => null);
+      if (!next || (next.frames.length === replay.frames.length && next.finished === replay.finished)) return;
+      const following = i >= replay.frames.length - 1;
+      replay = next;
+      render(following ? replay.frames.length - 1 : i);
+      if (replay.finished !== false) {
+        clearInterval(poll);
+        $("live").classList.remove("on");
+      }
+    }, 1000);
+  } else $("live").classList.remove("on");
+}
+function render(n) {
+  $("slider").max = Math.max(0, replay.frames.length - 1);
   $("who").innerHTML = `<div class="A">A: ${esc(replay.commanders.A)}</div><div class="B">B: ${esc(replay.commanders.B)}</div>
-    <div class="muted">Result: ${replay.winner === "draw" ? "draw" : esc(replay.winner) + " wins"} (${esc(replay.winReason)})</div>`;
-  $("prompts").innerHTML = ["A", "B"].map((p) => `<p class="${p}">${p}: <span class="muted">${esc(replay.prompts[p] || "(none)")}</span></p>`).join("");
-  show(0);
+    <div class="muted">${replay.finished === false ? "Match in progress" : `Result: ${replay.winner === "draw" ? "draw" : esc(replay.winner) + " wins"} (${esc(replay.winReason)})`}</div>
+    ${["A", "B"].map((p) => replay.usage?.[p]?.costUsd != null ? `<div class="cost"><span class="${p}">${p}</span> cost so far ${usd(replay.usage[p].costUsd)}</div>` : "").join("")}`;
+  $("prompts").innerHTML = ["A", "B"].map((p) => `<p class="${p}">${p}${replay.presets?.[p] ? ` (${esc(replay.presets[p])})` : ""}: <span class="muted">${esc(replay.prompts[p] || "(none)")}</span></p>`).join("");
+  if (replay.frames.length) show(n);
+  else $("turn").textContent = "Waiting for the first turn...";
 }
 function show(n) {
   i = Math.max(0, Math.min(n, replay.frames.length - 1));
@@ -68,6 +106,7 @@ function show(n) {
   const r = f.record;
   $("turn").innerHTML = `<b>Round ${f.turn}, <span class="${f.player}">${f.player}</span></b>
     <span class="muted"> ore ${f.state.players[f.player].ore}, command points ${f.state.players[f.player].cp}</span>
+    ${r.usage?.costUsd != null ? `<span class="cost"> · ${usd(r.usage.costUsd)}${r.usage.costSource === "estimated" ? " est" : ""}</span>` : ""}
     ${r.thoughts.map((t) => `<div class="thought">${esc(t)}</div>`).join("")}
     ${r.actions.filter((a) => a.tool !== "end_turn").map((a) => `<div class="act ${a.result.startsWith("error") ? "err" : ""}">${esc(a.tool)} ${esc(JSON.stringify(a.input))} → ${esc(a.result)}</div>`).join("")}
     ${r.error ? `<div class="err">${esc(r.error)}</div>` : ""}

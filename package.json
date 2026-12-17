@@ -6,7 +6,7 @@
     "match": "tsx src/match.ts",
     "view": "node viewer/serve.mjs",
     "typecheck": "tsc -p .",
-    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts",
+    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts",
     "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
     "match:cli": "tsx src/match.ts matches/claude-vs-codex.json"
   },

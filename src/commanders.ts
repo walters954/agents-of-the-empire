@@ -33,8 +33,10 @@ export interface Commander {
 
 export interface CommanderConfig {
   name: string;
-  /** The player's main prompt: personality and main mission. */
+  /** The player's main prompt: personality and main mission. With a preset, it's added after the preset's prompt. */
   prompt: string;
+  /** A ready-made commander profile (see presets.ts). */
+  preset?: import("./presets.ts").PresetName;
   /**
    * mock = scripted, no model calls. anthropic = Anthropic API key. gateway = Vercel AI Gateway.
    * claude-cli / codex-cli = the Claude Code or Codex CLI you're signed in to (local testing on your plan).

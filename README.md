@@ -23,6 +23,41 @@ npm run view                                    # open http://localhost:5173 to 
 npm test                                        # Claude API loop and both CLI commanders against stand-ins (no sign-in, no cost)
 ```
 
+### Watch a match live
+
+Start the viewer first, then run a match in another terminal. The viewer finds the running match on its own, shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
+
+```bash
+npm run view                                    # terminal 1, then open http://localhost:5173
+npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
+```
+
+A running match writes `replays/live.json` after every turn. Model matches are slow enough to watch without `--delay`.
+
+### Send orders during a match
+
+While a match runs, type an order in its terminal and press Enter:
+
+```text
+A hold the center ore
+B attack their HQ now
+```
+
+The order reaches that commander on its next turn and costs 1 command point (you get 1 per turn, up to 3). With no point left, it's dropped and the log says so. The commander decides how to carry it out.
+
+### Preset commanders
+
+Pick a ready-made personality instead of writing one:
+
+| Preset | Plays like |
+|---|---|
+| `reckless` | Attacks early and keeps attacking |
+| `cautious` | Guards the HQ and wins on score |
+| `economist` | Builds a big economy, then one big push |
+| `flanker` | Raids workers from the side instead of hitting the front |
+
+Use `"preset": "flanker"` in a match file, or `--a-preset flanker` / `--b-preset cautious` on the command line. A `prompt` written next to a preset is added after it, so you can tweak one. The scripted bot can't read prompts, so for `mock` commanders a preset only picks the closer of its two scripted styles. Presets matter for the model backends.
+
 ### On your own Claude and ChatGPT plans (local testing)
 
 Each commander can run through the Claude Code CLI or the Codex CLI you're already signed in to, so matches count against your plan's usage instead of an API bill. Install both and sign in once (`claude`, then `/login`; `codex login`). Then:
@@ -69,7 +104,7 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 
 ## Match configs
 
-`matches/*.json` sets each side's name, prompt, backend (`mock`, `anthropic`, `gateway`, `claude-cli`, `codex-cli`), model, effort, and timed human orders:
+`matches/*.json` sets each side's name, prompt or preset, backend (`mock`, `anthropic`, `gateway`, `claude-cli`, `codex-cli`), model, effort, and timed human orders:
 
 ```json
 { "turn": 10, "player": "A", "text": "Send two soldiers to guard the center ore." }
@@ -84,6 +119,7 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `src/observe.ts` | What a commander sees (fog applied here) |
 | `src/tools.ts` | The commander tool list |
 | `src/commanders.ts` | Claude API commander (manual tool loop) and scripted commanders |
+| `src/presets.ts` | Ready-made commander profiles |
 | `src/cli-commander.ts` | Claude Code CLI and Codex CLI commanders (one call per turn, JSON moves) |
 | `src/match.ts` | Match runner, CLI and replay writer |
 | `viewer/` | Replay viewer and its tiny server |
