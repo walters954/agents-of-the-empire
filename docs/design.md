@@ -1,4 +1,4 @@
-# Design sketch (v0)
+# Agents of the Empire: design sketch (v0)
 
 Date: 2026-12-17. The game is original: its own map, units and names.
 

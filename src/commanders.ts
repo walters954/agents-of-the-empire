@@ -66,7 +66,7 @@ export function makeCommander(cfg: CommanderConfig, clientOptions: ConstructorPa
 // ---------------------------------------------------------------------------
 // Rules text shared by every model commander (kept stable so it can be cached).
 
-export const RULES_PROMPT = `You are a commander in a turn-based strategy game on a ${RULES.width}x${RULES.height} grid. You play against another commander. A human player wrote your personality and mission below; play in that spirit, but you make the final calls.
+export const RULES_PROMPT = `You are a commander in Agents of the Empire, a turn-based strategy game on a ${RULES.width}x${RULES.height} grid. You play against another commander. A human player wrote your personality and mission below; play in that spirit, but you make the final calls.
 
 HOW THE GAME WORKS
 - Two sides, A and B. Each has an HQ (${RULES.buildings.hq.hp} hp). Destroy the enemy HQ to win. After ${RULES.maxTurns} rounds, the higher score wins (HQ hp x2 + value of units and barracks + ore).

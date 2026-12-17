@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 import { runMatch, type MatchConfig } from "./match.ts";
 
 const stub = fileURLToPath(new URL("../test/stubs/fake-cli.mjs", import.meta.url));
-const log = "/tmp/prompt-commanders-stub.log";
+const log = "/tmp/agents-of-the-empire-stub.log";
 process.env.CLAUDE_BIN = stub;
 process.env.CODEX_BIN = stub;
 process.env.STUB_LOG = log;
-const pricing = "/tmp/prompt-commanders-pricing.json";
+const pricing = "/tmp/agents-of-the-empire-pricing.json";
 writeFileSync(pricing, JSON.stringify({ "gpt-test": { input: 1, output: 8, cacheRead: 0.1 } }));
 process.env.PRICING_FILE = pricing;
 
@@ -51,7 +51,7 @@ assert.equal(claudeArgs[claudeArgs.indexOf("--model") + 1], "sonnet");
 assert.ok(codexArgs.includes("--sandbox") && codexArgs[codexArgs.indexOf("--sandbox") + 1] === "read-only", "codex: read-only sandbox");
 assert.ok(codexArgs.includes("--output-schema") && codexArgs.includes("-o") && codexArgs.at(-1) === "-", "codex: schema, output file, stdin prompt");
 assert.equal(codexArgs[codexArgs.indexOf("-m") + 1], "gpt-test");
-assert.ok(calls.every((c) => c.cwd.includes("prompt-commanders-")), "CLIs run in an empty temp folder");
+assert.ok(calls.every((c) => c.cwd.includes("agents-of-the-empire-")), "CLIs run in an empty temp folder");
 
 // 1b. Cost tracking: Claude Code's reported cost, Codex tokens priced from the table (gpt-test has a price only via PRICING_FILE).
 for (const f of r.frames.filter((f) => f.player === "A")) {

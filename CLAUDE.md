@@ -1,4 +1,4 @@
-# Prompt Commanders
+# Agents of the Empire
 
 Proof of concept for an original strategy game played by AI commanders that humans configure with prompts. Started 2026-12-17.
 

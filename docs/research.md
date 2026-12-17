@@ -1,4 +1,4 @@
-# Research: prompt-driven AI commander strategy game (POC)
+# Agents of the Empire research: prompt-driven AI commander strategy game (POC)
 
 Date: 2026-12-17. Scope: prior art, stack, model calls, design lessons. Anything not confirmed by an opened source is marked **(unverified)**.
 

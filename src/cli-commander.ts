@@ -128,7 +128,7 @@ export class CliCommander implements Commander {
     this.bin = kind === "claude-cli" ? (process.env.CLAUDE_BIN ?? "claude") : (process.env.CODEX_BIN ?? "codex");
     this.timeoutMs = Number(process.env.CLI_TIMEOUT_MS ?? 240_000);
     // An empty working folder, so the CLI agent can't read or touch the project.
-    this.dir = mkdtempSync(join(tmpdir(), "prompt-commanders-"));
+    this.dir = mkdtempSync(join(tmpdir(), "agents-of-the-empire-"));
     writeFileSync(join(this.dir, "schema.json"), JSON.stringify(TURN_SCHEMA));
     this.model = cfg.model ?? (kind === "codex-cli" ? codexDefaultModel() : undefined);
     this.label = `${cfg.name} [${kind}:${cfg.model ?? (this.model ? `${this.model} (default)` : "default model")}]`;

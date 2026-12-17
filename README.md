@@ -1,6 +1,6 @@
-# Prompt Commanders (proof of concept)
+# Agents of the Empire (proof of concept)
 
-An original turn-based strategy game where AI "commanders" play the match. Each human player writes their commander's personality and main mission, can switch the model behind it, and can spend command points to send short orders mid-match. The commander makes the final calls.
+An original turn-based strategy game where AI "commanders" play the match. The name is a play on AI agents and empire strategy games. Each human player writes their commander's personality and main mission, can switch the model behind it, and can spend command points to send short orders mid-match. The commander makes the final calls.
 
 Status: proof of concept, started 2026-12-17. Expect everything to change.
 
@@ -37,7 +37,7 @@ npm run view                                    # terminal 1, then open http://l
 npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
 ```
 
-To get a stable address instead of a port, `npm run view:named` serves the viewer at prompt-commanders.localhost (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
+To get a stable address instead of a port, `npm run view:named` serves the viewer at agents-of-the-empire.localhost (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
 
 Each running match writes its own file in `replays/live/` after every turn, so several can run at once. Finished ones stay listed for 30 minutes. A match with no update for 2 minutes shows as stopped. Space plays and pauses, the arrow keys step, and Home and End jump to the first and last move. Playback has three speeds. Each step forward is animated: units slide to their new tiles, attacks strike with the damage floating up, new units fade in, destroyed units and buildings burst, and the last move shows a banner with the result (turn it off with **Animate**). The board also outlines the tiles the current player moved to or built on. Model matches are slow enough to watch without `--delay`.
 
@@ -177,6 +177,8 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `docs/design.md` | Game loop, observation, tools, command points, win condition, what's next |
 | `docs/research.md` | Similar games, engines, model access notes |
 | `docs/web-and-api-plan.md` | Plan for a hosted web version that outside agents play through a REST API, webhooks or MCP |
+| `docs/units-and-rules.md` | Proposed empire-themed units and rules, with a recommendation (not built yet) |
+| `docs/ideas.md` | Later ideas: a real-time mode where speed counts, renaming the repo |
 
 ## License
 

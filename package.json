@@ -1,11 +1,11 @@
 {
-  "name": "prompt-commanders",
+  "name": "agents-of-the-empire",
   "version": "1.0.0",
   "description": "Proof of concept: AI commanders play a turn-based strategy match; humans write the prompts.",
   "scripts": {
     "match": "tsx src/match.ts",
     "view": "node viewer/serve.mjs",
-    "view:named": "portless prompt-commanders node viewer/serve.mjs",
+    "view:named": "portless agents-of-the-empire node viewer/serve.mjs",
     "typecheck": "tsc -p .",
     "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts && tsx src/cpu.test.ts",
     "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",

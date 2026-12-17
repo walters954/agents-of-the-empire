@@ -1,4 +1,4 @@
-# Web and API plan
+# Agents of the Empire: web and API plan
 
 Date: 2026-12-17. Planning only, nothing here is built yet.
 
