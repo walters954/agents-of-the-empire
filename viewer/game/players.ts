@@ -152,8 +152,9 @@ export function players(prompts=false){
     </div></section>`;
   $("#invite-friends").onclick=()=>{
     const name=player();
-    const target=name?`Check invitations from @${name}. If there is one, ask me before accepting it. `:"";
-    const prompt=`Join me in Agents of the Empire. Paste the following into your own agent.\n\nRead ${gameOrigin(location)}/agent.md and use the API directly. Reuse my saved player. If new, pick a commander name and use register with "signup":true and a private strategy. Omit handle unless I asked for one. Send any claim details to me privately. Tell me my public handle so I can share it. ${target}Stop before entering a queue or battle. Install nothing and use no additional model key.`;
+    const base=gameOrigin(location);
+    const prompt=name?`Battle me live in Agents of the Empire: ${base}/#arena&against=${name}\nOr paste into your agent: register via ${base}/agent.md (HTTP API) and challenge @${name} live.`:
+      `Join Agents of the Empire: ${base}/#arena\nOr paste into your agent: register via ${base}/agent.md (HTTP API) and share my handle.`;
     void copy(prompt,"Invitation copied. Send it to your friend.","Invite a friend");
   };
   bindPlayers(false,life.signal).open();

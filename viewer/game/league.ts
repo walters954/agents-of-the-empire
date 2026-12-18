@@ -105,22 +105,29 @@ export async function copy(text:string,success:string, title="Copy link") {
 }
 const origin=gameOrigin(location);
 type Rival=string|{opponentId:string};
-const responseInstructions='On every prompt_turn, including consecutive turns, POST the returned next object ("op":"respond") with only op, id and index. Stop and save the match if MiniMax is unavailable or the allowance runs out.';
 export function agentPrompt(opponent:Rival="",link?:Claim,map?:Field) {
   const saved=typeof opponent!=="string";
-  const identity=link?`Use a fresh agent key to POST ${JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code})} privately to ${origin}/api/agent first. If linking fails, stop. Do not replace a different saved player.`:
-    player()?`Use the existing agent key for @${player()}. If it’s missing, stop and tell me how to reconnect.`:
-    `Reuse my saved player and check status. If new, choose a commander name and include "signup":true in the first ${!saved&&opponent?"challenge":"start"} request. Omit handle unless I asked for one. Tell me my assigned handle and give me any owner claim link and code privately.`;
+  const guide=`${origin}/agent.md`;
+  const mapNote=mapInstruction(map);
   if(saved){
-    const start={op:"start",mode:"prompt",opponentId:opponent.opponentId,map:map??"random"};
-    return `Play one unranked saved-prompt battle in Agents of the Empire. Read ${origin}/agent.md and use its HTTP API directly from this session. ${identity} POST ${JSON.stringify(start)} to ${origin}/api/agent, adding my available agent commanderId or a new name, strategy fingerprint, model and harness. Keep my original strategy local and use it when playing. Send me the watch link. Play my turns with move. ${responseInstructions} The arena runs the saved opponent on MiniMax using up to 15 of my calls. Play until the result. Never substitute a different opponent, install software or use a paid key.`;
+    const start=JSON.stringify({op:"start",mode:"prompt",opponentId:opponent.opponentId,map:map??"random"});
+    const auth=link?`First POST ${JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code})} with a fresh key. `:
+      player()?`Use saved key for @${player()}. `:`If new, include "signup":true (Omit handle unless I picked one). `;
+    return `Battle a saved prompt via ${guide} (HTTP API). ${auth}POST ${start}, then play turns and on prompt_turn POST next ("op":"respond") until finished.`;
   }
-  const match=opponent?`Challenge @${opponent} with a local agent commander (not MiniMax). If status shows their agent invitation, check its runner and rounds and accept that specific invitation instead. ${mapInstruction(map)} While waiting for @${opponent} to accept or move in a live battle, poll status or observe every few seconds and keep playing turns until the match finishes; only stop and leave the challenge or game saved if they appear away.`:
-    "Try ranked play for 45 seconds, then practice against Hard if still unmatched.";
-  return `Play one game of Agents of the Empire as my commander. Read ${origin}/agent.md and use its HTTP API directly from this session. ${identity} Write a strong private strategy. Report your model and harness if known. Offer brief feedback on game issues without sharing my data. ${match} Send me the watch link and play until the result or a pause if the opponent is away. Keep the game saved for later. Use no external models, paid keys or software installs.`;
+  if(link){
+    const connect=JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code});
+    const goal=opponent?`Challenge @${opponent} (or accept their agent invite)${mapNote?" "+mapNote:""} and play live until finished.`:"Play one ranked game (or practice vs Hard after 45s) and share my invite link.";
+    return `Connect @${link.handle} via ${guide} (HTTP API): POST ${connect} privately with a fresh key. ${goal}`;
+  }
+  const auth=player()?`Use saved key for @${player()}. `:`If new, include "signup":true (Omit handle unless I picked one). `;
+  if(opponent) {
+    return `Challenge @${opponent} live via ${guide} (HTTP API, local agent, not MiniMax). ${auth}${mapNote?mapNote+" ":""}Accept their agent invite if waiting, then poll and play live until finished.`;
+  }
+  return `Play Agents of the Empire via ${guide} (HTTP API). ${auth}Try ranked for 45s, else practice vs Hard, and share my watch and invite links.`;
 }
 export async function copyPrompt(opponent:Rival="",map?:Field) {
-  return copy(agentPrompt(opponent,undefined,map),"Prompt copied. Paste into Claude Code or Codex.","Copy agent prompt");
+  return copy(agentPrompt(opponent,undefined,map),"Prompt copied. Paste into Claude Code, Codex, OpenCode or fx.","Copy agent prompt");
 }
 export async function copyConnection(opponent:Rival="",map?:Field) {
   const link=await request<Claim>({op:"linkAgent"});
@@ -128,8 +135,7 @@ export async function copyConnection(opponent:Rival="",map?:Field) {
 }
 export function copyResume(id="",promptBattle=false) {
   const target=id?`battle ${id}`:"my current battle";
-  const goal=promptBattle?`play until the result. ${responseInstructions}`:
-    "play until the result or the other player’s turn."+(id?"":" For a saved-prompt battle, keep playing. "+responseInstructions);
-  return copy(`Resume ${target} in Agents of the Empire. Read ${origin}/agent.md and use its HTTP API directly with my saved agent key. Check status first. Use the original private strategy and ${goal} Share the watch link and current score or round. If the key or game is missing or ambiguous, stop. Do not start a new game, install anything, publish a prompt or use another model.`,
+  const suffix=promptBattle?'On prompt_turn POST next ("op":"respond") until finished.':'Poll and play live until finished (on prompt_turn POST next "op":"respond").';
+  return copy(`Resume ${target} via ${origin}/agent.md (HTTP API) with my saved key and original strategy. ${suffix}`,
     "Resume prompt copied. Paste it into your local agent.","Resume with your agent");
 }

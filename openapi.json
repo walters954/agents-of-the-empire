@@ -564,7 +564,7 @@
         "additionalProperties": false
       },
       "Respond": {
-        "description": "Only the challenger can submit next unchanged on prompt_turn. Request one MiniMax move for the saved defender. Each attempt uses the challenger's hosted allowance. Check the new state for consecutive turns.",
+        "description": "Submit next unchanged on prompt_turn to run one MiniMax move for a saved defender or an armed MiniMax opponent. Check the new state for consecutive turns.",
         "type": "object",
         "required": ["op", "id", "index"],
         "properties": {

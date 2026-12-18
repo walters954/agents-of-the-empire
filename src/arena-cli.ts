@@ -313,7 +313,7 @@ async function main() {
     const cardHint=driver && v.card?" --card /path/to/original-card.json":"";
     const resumeHint=`npm run -s arena -- ${driver?"resume":"observe"} --id ${id}${cardHint}${site===SITE?"":" --url "+site}`;
     while(!state.game.winner) {
-      if(state.match.promptBattle && activeSide(state.index)==="B") {
+      if(state.canRespond || (state.match.promptBattle && activeSide(state.index)==="B")) {
         // Reads and manual moves are always free. Never retry a model call
         // blindly or treat a copy as a player who will eventually show up.
         if(!driver)return console.log(`Saved prompt turn · one MiniMax call. Run npm run -s arena -- respond --id ${id} --index ${state.index}${site===SITE?"":" --url "+site}`);

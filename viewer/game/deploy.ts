@@ -374,7 +374,7 @@ export function deploy(params:URLSearchParams) {
           <button class="text-link" id="concede">Resign</button></div>
         <div class="booth-actions" id="complete-actions" hidden><a class="btn gold" href="#watch=${m.id}">Watch replay</a>
           <a href="#commander=${commander}" class="text-link">View record</a></div>
-        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. Unfinished battles cancel after 7 days.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Unfinished battles cancel after 7 days.":"Leave and resume later with the same commander. Closing this page pauses MiniMax. Unfinished battles cancel after 7 days."}</p>
+        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. Unfinished battles cancel after 7 days.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Unfinished battles cancel after 7 days.":"MiniMax seals your strategy for this battle once connected, so your remaining turns can continue automatically even if you close this tab."}</p>
         <p id="model-usage" class="fine" hidden></p>
         <div class="between"><button class="text-link" id="backup-battle">Save strategy</button><a class="text-link" id="save-exit" href="#arena">Save and exit</a></div>${errorBox}
       </section>
@@ -390,7 +390,7 @@ export function deploy(params:URLSearchParams) {
     field=new Board(m.options.field,i=>{if(state)inspect(state.game,i);});
     const fetchState=()=>call<Duel>({op:"duel",id:m.id});
     const isMine=()=>state && activeSide(state.index)===state.seat;
-    const defenseTurn=()=>state?.seat==="A"&&state.match.promptBattle&&!state.match.ranked&&state.match.next==="B"&&activeSide(state.index)==="B";
+    const defenseTurn=()=>!!state?.canRespond;
     const canRun=()=>!remote&&!paused&&(isMine()||defenseTurn());
     async function checkAllowance(){
       const budget=await call<Allowance>({op:"allowance"});
@@ -399,7 +399,7 @@ export function deploy(params:URLSearchParams) {
       return budget.reset?`Your battle is saved. MiniMax calls become available ${new Date(budget.reset).toLocaleString()}.`:
         "Your battle is saved. Return when MiniMax is available.";
     }
-    let generation=0, transientRetries=0;
+    let generation=0, transientRetries=0, armed=false;
     const left=()=>{
       if(!state||signal.aborted)return;
       $("#countdown").textContent=state.game.winner?"Final":"No timer";
@@ -452,6 +452,13 @@ export function deploy(params:URLSearchParams) {
     }
     async function step() {
       if(!state||state.game.winner||busy||signal.aborted||document.hidden)return;
+      if(!remote&&!m.promptBattle&&!armed&&(mission||useSaved)&&!isMine()) {
+        armed=true;
+        try {
+          const next=await call<Duel>({op:"arm",id:m.id,index:state.index,...(useSaved?{useSaved:true}:{mission})});
+          if(!signal.aborted)state=next;
+        } catch { /* server may not have prompt storage key configured */ }
+      }
       const current=++generation;
       const index=state.index;
       // Infer only on an explicit, active session. After any failure a free

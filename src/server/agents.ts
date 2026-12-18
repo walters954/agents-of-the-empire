@@ -122,7 +122,8 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
     d.op==="cancel"?{op:"concede",id,index:d.index}:d.op==="respond"?d:{op:"duel",id});
   const validation={rejected:state.rejected,rejections:state.rejections};
   if(state.game.winner)return {...validation,...finished(await user(),state.match,state)};
-  const match=brief(state.match,a.owner.handle);
+  const rawMatch=brief(state.match,a.owner.handle);
+  const match=state.canRespond?{...rawMatch,state:"prompt_turn" as const}:rawMatch;
   const base={match,...validation,...(state.rejected&&{survey:surveyHint("play",id)})};
   if(match.state==="prompt_turn")return {...base,next:{op:"respond",id,index:state.index}};
   if(match.state==="waiting")return {...base,next:{op:"observe",id}};

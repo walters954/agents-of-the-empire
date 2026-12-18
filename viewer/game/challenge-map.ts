@@ -3,8 +3,7 @@ import { FIELD_IDS, FIELDS, isField, type Field } from "../../src/arena/match.ts
 export const mapName=(map?:Field)=>map?FIELDS[map].name:"Random map";
 
 export function mapInstruction(map?:Field) {
-  return map?`For an outgoing challenge include "map":"${map}" (${mapName(map)}). If an incoming invitation uses a different setting, ask me before accepting. Never send map on accept.`:
-    "Leave the map random when sending. Use the invited map when accepting.";
+  return map?`Map: "map":"${map}" (${mapName(map)}; omit on accept).`:"";
 }
 
 export function selectedMap():Field|undefined {

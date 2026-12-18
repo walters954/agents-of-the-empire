@@ -142,6 +142,7 @@ export interface Duel extends Position {
   rejections?: Array<{index:number; reason:string}>;
   usage?: ModelUsage;
   directive?: Directive;
+  canRespond?: true;
 }
 export interface ModelStanding extends RecordLine {
   model:string;

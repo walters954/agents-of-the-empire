@@ -544,3 +544,43 @@ test("a saved MiniMax strategy can be reused by its owner without revealing the 
   assert.ok(calls[0].messages[1].content.includes(strategy));
   assert.deepEqual(await attempts(),["west"]);
 });
+
+test("an armed MiniMax rival keeps playing via respond after its owner leaves and charges only the MiniMax owner",async()=>{
+  const {api,league,register,calls,attempts,store}=arena();
+  const rival=token();
+  await league(rival,{op:"signup",handle:"hosted"});
+  const enlisted=await league(rival,{op:"enlist",runner:"minimax",model:HOSTED_MODEL,name:"Wilhelm",fingerprint:hash(strategy)});
+  const agent=await register("ember",challenger);
+  const sent=await league(rival,{op:"enter",mode:"ranked",commander:enlisted.enlisted,against:"ember"});
+  const paired=await api(agent.key,{op:"accept",against:"hosted",invitationId:sent.waiting.id,commanderId:agent.commanderId});
+  const id=paired.match.id;
+  const miniSeat=paired.match.side==="A"?"B":"A";
+  // Owner arms (or plays Turn 1) once, then closes their browser tab for the rest of the match.
+  const firstTurn=await api(agent.key,{op:"observe",id});
+  if(firstTurn.match.state==="waiting") {
+    await league(rival,{op:"think",id,index:0,mission:strategy});
+  } else {
+    await league(rival,{op:"arm",id,index:0,mission:strategy});
+  }
+  let view=await api(agent.key,{op:"observe",id});
+  let turns=0;
+  while(view.match.state!=="finished") {
+    assert.ok(++turns<=40);
+    if(view.match.state==="your_turn") {
+      view=await api(agent.key,{...view.next,actions:[]});
+    } else {
+      assert.equal(view.match.state,"prompt_turn");
+      assert.equal(view.next.op,"respond");
+      view=await api(agent.key,view.next);
+    }
+  }
+  assert.equal(view.match.index,30);
+  assert.equal(view.match.rounds,15);
+  assert.equal(calls.length,15);
+  assert.deepEqual(await attempts(),Array(15).fill("hosted"));
+  assert.equal((await league(rival,{op:"allowance"})).remaining,5);
+  const saved=await store.read<{seats:{A:{sealed?:string};B:{sealed?:string}|null}}>(`league/v1/games/${id}.json`);
+  assert.equal(saved?.value.seats.A.sealed,undefined);
+  assert.equal(saved?.value.seats.B?.sealed,undefined);
+  assert.equal(miniSeat==="A"||miniSeat==="B",true);
+});
