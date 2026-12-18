@@ -68,8 +68,8 @@ test("finished moves and observations share the score and committed spending, ne
   await move(last-1,[gather("Bw6")]);
   const reply=await move(last,[gather("Aw9999")]);
   const expected={
-    A:{keep:60,units:20,barracks:15,ore:3,total:98,gathered:18},
-    B:{keep:60,units:15,barracks:0,ore:9,total:84,gathered:4},
+    A:{keep:60,units:20,barracks:15,ore:3,total:98,gathered:18,unitsLost:0},
+    B:{keep:60,units:15,barracks:0,ore:9,total:84,gathered:4,unitsLost:0},
   };
   assert.equal(reply.rejected,1);
   assert.equal(reply.rejections[0].index,0);
@@ -93,7 +93,7 @@ test("gathered ore survives casualties, depleted mines and a trimmed event log",
   b.game.events=[];
   b.game.units=b.game.units.filter(u=>u.id!=="Aw7");
   b.game.buildings.find(x=>x.id==="Ahq1")!.hp=27;
-  assert.deepEqual(matchBreakdown(b.game,b.turns).A,{keep:54,units:10,barracks:0,ore:6,total:70,gathered:1});
+  assert.deepEqual(matchBreakdown(b.game,b.turns).A,{keep:54,units:10,barracks:0,ore:6,total:70,gathered:1,unitsLost:1});
 });
 
 test("old results retain their scores and commander rating when a replay fails or expires",async()=>{
@@ -130,6 +130,6 @@ test("a resignation before the first move has zero gathering and no ranked resul
   assert.equal(reply.match.result,"no_contest");
   assert.equal(reply.match.commanderRating,1000);
   assert.equal(reply.survey,undefined);
-  const initial={keep:60,units:10,barracks:0,ore:10,total:80,gathered:0};
+  const initial={keep:60,units:10,barracks:0,ore:10,total:80,gathered:0,unitsLost:0};
   assert.deepEqual(reply.match.breakdown,{A:initial,B:initial});
 });

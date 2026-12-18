@@ -44,7 +44,7 @@ function showBreakdown(m:Spectacle,game:GameState) {
     <thead><tr>${heading("A")}<th scope="col">Points</th>${heading("B")}</tr></thead>
     <tbody>${row("HQ health × 2","keep")}${row("Surviving units","units")}
       ${row("Barracks","barracks")}${row("Unspent ore","ore")}</tbody>
-    <tfoot>${row("Final score","total")}${row("Ore gathered","gathered")}</tfoot>
+    <tfoot>${row("Final score","total")}${row("Units lost","unitsLost")}${row("Ore gathered","gathered")}</tfoot>
     </table><p class="fine">Surviving units and barracks are worth their ore cost. Only unspent ore adds points directly.</p>`,"score-report");
 }
 

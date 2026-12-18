@@ -3,6 +3,7 @@ import { matchBreakdown } from "../arena/match.ts";
 import { feedback, surveyHint } from "./feedback.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { buildView, renderObservation } from "../observe.ts";
+import { adjacentOre } from "../sim.ts";
 import { agentStart, cancelTicket, configureDefense, connectAgent, profiles, type Message } from "./rankings.ts";
 import type { Store } from "./store.ts";
 
@@ -130,6 +131,18 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
   const order=state.directive?PRIORITIES[state.directive.priority]:"";
   if(order)state.game.players[state.seat].cp--;
   const view=buildView(state.game,state.seat,Math.max(0,state.game.events.length-14),order?[order]:[]);
-  return {...base,observation:renderObservation(state.game,view,state.options.rounds,"agent"),
+  const first=view.turn%2===1?"A":"B";
+  const structured={
+    turn:view.turn, rounds:state.options.rounds, side:state.seat,
+    initiative:[first,first==="A"?"B":"A"],
+    ore:view.ore, cp:view.cp,
+    gatherReady:view.myUnits.filter(u=>u.kind==="worker"&&!u.acted&&adjacentOre(view.oreNodes,u)).map(u=>u.id),
+    units:view.myUnits.map(({id:uid,kind,x,y,hp})=>({id:uid,kind,x,y,hp})),
+    buildings:view.myBuildings.map(({id:bid,kind,x,y,hp})=>({id:bid,kind,x,y,hp})),
+    enemies:[...view.enemyUnits,...view.enemyBuildings].map(({id:eid,kind,x,y,hp})=>({id:eid,kind,x,y,hp})),
+    oreNodes:view.oreNodes.map(({id:oid,x,y,amount})=>({id:oid,x,y,amount})),
+    enemyHq:view.enemyHqLastKnown,
+  };
+  return {...base,observation:renderObservation(state.game,view,state.options.rounds,"agent"),state:structured,
     next:{op:"move",id,index:state.index,orderId:state.directive?.id,actions:[]}};
 }

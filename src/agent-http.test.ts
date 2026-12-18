@@ -63,6 +63,12 @@ test("HTTP-only clients play a ranked game through the advertised actions across
   assert.match(next.observation,/Command points are for owner orders only/);
   assert.doesNotMatch(next.observation,/YOUR PLAN FROM LAST TURN/);
   assert.doesNotMatch(next.observation,/Bw5/);
+  assert.equal(next.state.side,"A");
+  assert.equal(next.state.ore,10);
+  assert.deepEqual(next.state.initiative,["A","B"]);
+  assert.ok(next.state.gatherReady.includes("Aw2"));
+  assert.equal(next.state.units.length,2);
+  assert.equal(next.state.enemies.some((e:{id:string})=>e.id==="Bw5"),false);
   assert.deepEqual(next.next,{op:"move",id,index:0,actions:[]});
   next.next.actions.push({type:"gather",unit_id:"Aw2"});
   const first=await api(side.A,next.next);
@@ -142,6 +148,28 @@ test("HTTP agents can cancel an ongoing battle directly and unfinished battles c
   await api(a,{op:"start",commanderId:aId});
   const fourth=await api(b,{op:"start",commanderId:bId});
   assert.ok(fourth.match.id && fourth.match.id!==thirdId);
+});
+
+test("server auto-passes turns when a side has zero units and cannot afford a worker",async()=>{
+  const {api,store}=setup();
+  const a=key(),b=key();
+  await api(a,{...spec,handle:"alpha"});
+  const paired=await api(b,{...spec,handle:"bravo",name:"Green"});
+  const id=paired.match.id;
+  const side=paired.match.side==="B"?{A:a,B:b}:{A:b,B:a};
+  // Play opening turn so the game record exists in the store, then strip B to 0 units and 4 ore.
+  await api(side.A,{op:"move",id,index:0,actions:[]});
+  const row=await store.read<{battle:{game:{units:Array<{owner:string}>;players:{B:{ore:number}}}}}>(`league/v1/games/${id}.json`);
+  row!.value.battle.game.units=row!.value.battle.game.units.filter(u=>u.owner!=="B");
+  row!.value.battle.game.players.B.ore=4;
+  await store.save(`league/v1/games/${id}.json`,row!.value,row!.etag,"permanent");
+  // B submits its last pass at index 1, then on round 2 B's opening turn (index 2) auto-passes back to A (index 3)!
+  const after=await api(side.B,{op:"move",id,index:1,actions:[]});
+  assert.equal(after.match.index,3);
+  assert.equal(after.match.state,"waiting");
+  const aView=await api(side.A,{op:"observe",id});
+  assert.equal(aView.match.state,"your_turn");
+  assert.equal(aView.next.index,3);
 });
 
 test("a one-time prompt safely links a browser owner, can be cancelled and cannot transfer ownership",async()=>{

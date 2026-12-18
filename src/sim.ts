@@ -199,11 +199,11 @@ export function applyAction(s: GameState, p: PlayerId, a: Action): string {
       const target = { x: a.x, y: a.y };
       if (!inBounds(target)) return `error: ${posStr(target)} is off the map`;
       const route = path(s, u, target);
-      if (!route || route.length === 0) return `error: no route from ${posStr(u)} to ${posStr(target)}`;
+      if (!route || route.length === 0) return `error: ${u.id} has no clear route from ${posStr(u)} to ${posStr(target)} (walls, ore nodes, buildings, and units block movement)`;
       let steps = route.slice(0, RULES.units[u.kind].speed);
       // Don't step onto an occupied goal tile (e.g. moving "to" an enemy).
       while (steps.length && occupant(s, steps[steps.length - 1])) steps = steps.slice(0, -1);
-      if (!steps.length) return `error: ${u.id} is blocked`;
+      if (!steps.length) return `error: ${u.id} is blocked (walls, ore nodes, buildings, and units block movement)`;
       const from = { x: u.x, y: u.y };
       const end = steps[steps.length - 1];
       u.x = end.x;

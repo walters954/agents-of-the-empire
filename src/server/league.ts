@@ -3,8 +3,8 @@ import { BATTLE_ID, DELAY, MATCH_TTL, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, m
 import { propose } from "../arena/commander.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { CpuCommander } from "../cpu.ts";
-import type { PlayerId } from "../rules.ts";
-import { applyAction, score } from "../sim.ts";
+import { RULES, type PlayerId } from "../rules.ts";
+import { applyAction, score, type GameState } from "../sim.ts";
 import { recordSurvey } from "./feedback.ts";
 import type { Feedback } from "../arena/insights.ts";
 import { miniMaxTurn } from "./ai.ts";
@@ -376,6 +376,14 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
       }
     }
   }
+function canSideAct(game: GameState, p: PlayerId) {
+  if (game.units.some(u => u.owner === p)) return true;
+  const ore = game.players[p].ore;
+  if (ore >= RULES.units.worker.cost && game.buildings.some(b => b.owner === p && b.kind === "hq")) return true;
+  if (ore >= RULES.units.soldier.cost && game.buildings.some(b => b.owner === p && b.kind === "barracks")) return true;
+  return false;
+}
+
   // Full-state errors can reveal unseen pieces. Keep their text private and
   // map any failure back to the original list, before fogged validation.
   for (const [i,log] of advance(g.battle,turn).entries()) {
@@ -383,10 +391,21 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     rejected++;
     if (direct) rejections.push({index:originalIndices[i],reason:unavailable});
   }
-  while (!g.match.ranked && !g.match.promptBattle && !game.winner && activeSide(turns.length) === "B") {
-    const cpu = new CpuCommander({name:"Hard", backend:"cpu", level:"hard", seed:1, prompt:""});
-    const response = await propose(cpu,position(g.battle,"B"));
-    advance(g.battle,{actions:response.actions, ordered:false});
+  while (!game.winner) {
+    const nextSide = activeSide(turns.length);
+    if (!g.match.ranked && !g.match.promptBattle && nextSide === "B") {
+      const cpu = new CpuCommander({name:"Hard", backend:"cpu", level:"hard", seed:1, prompt:""});
+      const response = await propose(cpu,position(g.battle,"B"));
+      advance(g.battle,{actions:response.actions, ordered:false});
+      continue;
+    }
+    // A side with zero units and not enough ore to train anything has no legal actions.
+    // Auto-pass so sieges finish without wasting model calls on guaranteed empty turns.
+    if (!canSideAct(game, nextSide)) {
+      advance(g.battle, { actions: [], ordered: false });
+      continue;
+    }
+    break;
   }
   await save(store,g,etag,time(),digest!);
   // Count the opening survey only after the move commits. A reporting

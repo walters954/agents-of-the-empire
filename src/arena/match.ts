@@ -181,16 +181,22 @@ export function position(b: Battle, seat: PlayerId): Position {
  * in combat, even after the event log has been trimmed. */
 export function matchBreakdown(game: GameState, turns: readonly Turn[]) {
   const spent = { A: 0, B: 0 };
+  const trained = { A: 0, B: 0 };
   for (const [index, turn] of turns.entries()) {
     const p = activeSide(index);
     for (const action of turn.actions) {
-      if (action.type === "train") spent[p] += RULES.units[action.unit_kind].cost;
+      if (action.type === "train") {
+        spent[p] += RULES.units[action.unit_kind].cost;
+        trained[p]++;
+      }
       if (action.type === "build_barracks") spent[p] += RULES.buildings.barracks.cost;
     }
   }
   const side = (p: PlayerId) => {
     const points = scoreBreakdown(game, p);
-    return { ...points, gathered: points.ore + spent[p] - RULES.startOre };
+    const surviving = game.units.filter(u => u.owner === p).length;
+    const unitsLost = Math.max(0, MAP.workers[p].length + trained[p] - surviving);
+    return { ...points, gathered: points.ore + spent[p] - RULES.startOre, unitsLost };
   };
   return { A: side("A"), B: side("B") };
 }
