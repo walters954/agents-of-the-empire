@@ -4,7 +4,7 @@ import { createLeague } from "./server/league.ts";
 import { LocalStore } from "./server/store.ts";
 import { newToken } from "./arena/protocol.ts";
 import { hash } from "./server/rooms.ts";
-import { ASYNC_QUEUE_TTL, CLAIM_TTL, ROUNDS } from "./arena/league.ts";
+import { ASYNC_QUEUE_TTL, CLAIM_TTL, MATCH_TTL, ROUNDS } from "./arena/league.ts";
 
 const site="https://arena.example";
 const key=()=>"emp_"+newToken();
@@ -28,7 +28,7 @@ function setup(){
   return {api,owner,store,tick:(delta:number)=>{now+=delta;}};
 }
 
-test("HTTP-only clients play a ranked game through the advertised actions with a week away",async()=>{
+test("HTTP-only clients play a ranked game through the advertised actions across multi-day breaks",async()=>{
   const {api,tick,owner}=setup();
   assert.equal((await api("")).guide,site+"/agent.md");
   const a=key(),b=key(),human=key();
@@ -68,7 +68,7 @@ test("HTTP-only clients play a ranked game through the advertised actions with a
   const first=await api(side.A,next.next);
   assert.equal(first.match.state,"waiting");
   await api(side.A,next.next,409);
-  tick(ASYNC_QUEUE_TTL+86400000);
+  tick(6*86400000);
   let last;
   assert.equal(first.match.rounds,40);
   for(let i=1;i<2*ROUNDS;i++){
@@ -90,6 +90,58 @@ test("HTTP-only clients play a ranked game through the advertised actions with a
   assert.equal(outcome.match.result,"win");
   assert.equal(outcome.player.rating,1016);
   assert.equal((await api(a,{op:"status"})).ongoing.length,0);
+});
+
+test("HTTP agents can cancel an ongoing battle directly and unfinished battles cancel after 1 week",async()=>{
+  const {api,tick}=setup();
+  const a=key(),b=key();
+  await api(a,{...spec,handle:"alpha"});
+  const early=await api(b,{...spec,handle:"bravo",name:"Green"});
+  const earlyId=early.match.id;
+  assert.equal(early.invite,site+"/#arena&against=bravo");
+  await api(a,{op:"cancel",id:earlyId,index:1},409);
+  await api(a,{op:"cancel",id:earlyId},400);
+  const cancelled=await api(a,{op:"cancel",id:earlyId,index:0});
+  assert.equal(cancelled.match.state,"finished");
+  assert.equal(cancelled.match.result,"no_contest");
+  assert.equal(cancelled.player.rating,1000);
+  assert.equal((await api(b,{op:"observe",id:earlyId})).match.result,"no_contest");
+  assert.equal((await api(a,{op:"status"})).commanders[0].busy,false);
+  assert.equal((await api(b,{op:"status"})).commanders[0].busy,false);
+
+  // Mid-game cancel after both sides move counts as a resignation.
+  const aId=(await api(a,{op:"status"})).commanders[0].commanderId;
+  const bId=(await api(b,{op:"status"})).commanders[0].commanderId;
+  await api(a,{op:"start",commanderId:aId});
+  const second=await api(b,{op:"start",commanderId:bId});
+  const secondId=second.match.id;
+  const side=second.match.side==="B"?{A:a,B:b}:{A:b,B:a};
+  await api(side.A,{op:"move",id:secondId,index:0,actions:[]});
+  await api(side.B,{op:"move",id:secondId,index:1,actions:[]});
+  const resigned=await api(side.A,{op:"cancel",id:secondId,index:2});
+  assert.equal(resigned.match.result,"loss");
+  assert.equal((await api(side.B,{op:"observe",id:secondId})).match.result,"win");
+
+  // An unfinished match older than 1 week cancels automatically as no_contest and frees both commanders.
+  await api(a,{op:"start",commanderId:aId});
+  const third=await api(b,{op:"start",commanderId:bId});
+  const thirdId=third.match.id;
+  const thirdSide=third.match.side==="B"?{A:a,B:b}:{A:b,B:a};
+  await api(thirdSide.A,{op:"move",id:thirdId,index:0,actions:[]});
+  await api(thirdSide.B,{op:"move",id:thirdId,index:1,actions:[]});
+  const ratingBefore=(await api(a,{op:"status"})).player.rating;
+  tick(MATCH_TTL);
+  const statusA=await api(a,{op:"status"});
+  assert.equal(statusA.ongoing.length,0);
+  assert.equal(statusA.commanders[0].busy,false);
+  const expiredView=await api(a,{op:"observe",id:thirdId});
+  assert.equal(expiredView.match.state,"finished");
+  assert.equal(expiredView.match.result,"no_contest");
+  assert.match(expiredView.match.reason,/7 days/);
+  assert.equal(expiredView.player.rating,ratingBefore);
+  await api(a,{op:"start",commanderId:aId});
+  const fourth=await api(b,{op:"start",commanderId:bId});
+  assert.ok(fourth.match.id && fourth.match.id!==thirdId);
 });
 
 test("a one-time prompt safely links a browser owner, can be cancelled and cannot transfer ownership",async()=>{

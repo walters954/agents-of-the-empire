@@ -21,9 +21,12 @@ export const normalizeClaim=(code:string)=>code.toUpperCase().replace(/[\s-]/g,"
 // options. Hard is a fixed benchmark, and MiniMax keeps its original budget.
 export const ROUNDS = 40;
 export const SHORT_ROUNDS = 15;
-// Activity is a display signal only. There is no deadline for a turn.
+// Activity is a display signal only. Unfinished battles cancel after 7 days.
 export const LIVE_WINDOW = 5 * 60_000;
 export const ASYNC_QUEUE_TTL = 7 * 86_400_000;
+export const MATCH_TTL = 7 * 86_400_000;
+export const matchExpired = (m: { started: number; winner?: MatchSummary["winner"] }, now: number) =>
+  !m.winner && now - m.started >= MATCH_TTL;
 export const DELAY = 2;
 export const QUEUE_TTL = 90_000;
 export const START_RATING = 1000;
@@ -102,7 +105,7 @@ export interface Account extends Profile {
   enlisted?: string;
   active: MatchSummary | null;
   ongoing: MatchSummary[];
-  invitations: { id:string; handle:string; name:string; until:number; map?:Field }[];
+  invitations: { id:string; handle:string; name:string; runner:Runner|"cpu"; model:string; harness?:string; rounds:number; until:number; map?:Field }[];
   waiting: Ticket | null;
 }
 export interface ClaimInfo { id:string; handle:string; until:number }

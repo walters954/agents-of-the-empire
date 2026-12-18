@@ -252,7 +252,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
         write(live,`<h2 class="group-title">Live now · ${n}</h2>
           ${n?"":noLive}<div class="ledger">${data.live.map(m=>matchRow(m)).join("")}</div>
           ${history?`${data.paused.length ? `<h2 class="group-title">Between turns</h2>
-            <p class="fine">These battles can resume at any time. No turn deadline.</p><div class="ledger">${data.paused.map(matchRow).join("")}</div>` : ""}
+            <p class="fine">These battles can resume anytime within 7 days of starting; unfinished matches cancel automatically.</p><div class="ledger">${data.paused.map(matchRow).join("")}</div>` : ""}
             <h2 class="group-title">Recent results</h2>
             ${data.recent.length ? `<div class="ledger">${data.recent.map(matchRow).join("")}</div>`:'<p class="fine">Finished battles appear here for 24 hours.</p>'}
             ${featured.length?`<h2 class="group-title">Exhibitions</h2><div class="ledger">${featured.map(matchRow).join("")}</div>`:""}`:""}`);

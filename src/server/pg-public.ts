@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { HANDLE, LIVE_WINDOW, REPLAY_LIFETIME, type Commander, type Directory, type PromptDirectory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
+import { HANDLE, LIVE_WINDOW, MATCH_TTL, REPLAY_LIFETIME, type Commander, type Directory, type PromptDirectory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
 import { ROOM_LIFETIME } from "../arena/protocol.ts";
 import { directoryQuery, identity, promptPageSize, promptQuery, publicPrompt, publicOwner, publicStandings, type Message } from "./rankings.ts";
 
@@ -108,11 +108,11 @@ const leaderboardSQL = `
     ${byWins("global")} AS global,
     ${byWins("practice")} AS practice,
     ARRAY(
-      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at > $1
+      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at > $1 AND (summary->>'started')::bigint > $6
       ORDER BY updated_at DESC, id LIMIT 100
     ) AS live,
     ARRAY(
-      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at <= $1
+      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at <= $1 AND (summary->>'started')::bigint > $6
       ORDER BY updated_at DESC, id LIMIT 100
     ) AS paused,
     ARRAY(
@@ -131,7 +131,7 @@ const leaderboardSQL = `
 export async function pgStandings(pool:Pool|PoolClient, now:number):Promise<Leaderboard> {
   const expiry=now+ROOM_LIFETIME;
   const {rows:[board]} = await pool.query<Leaderboard>(leaderboardSQL,
-    [now - LIVE_WINDOW, now - REPLAY_LIFETIME, now, expiry - LIVE_WINDOW, expiry]);
+    [now - LIVE_WINDOW, now - REPLAY_LIFETIME, now, expiry - LIVE_WINDOW, expiry, now - MATCH_TTL]);
   return {
     ...publicStandings(board), global:publicStandings(board.global), practice:publicStandings(board.practice),
     live:board.live.map(match), privateActive:board.privateActive,

@@ -100,6 +100,10 @@ test("first-time visitors can copy a targeted map challenge without registering 
   await page.locator("#handle").fill("hawk");
   await page.locator("#authenticate").click();
   await expect(page.locator("#challenge-map")).toHaveValue("pass");
+  await expect(page.locator("#challenge-agent")).toHaveClass(/\bgold\b/);
+  await expect(page.locator("#challenge-agent")).toContainText("Copy agent connection prompt");
+  await expect(page.locator("#create-commander")).not.toHaveClass(/\bgold\b/);
+  await expect(page.locator("#create-commander")).toContainText("MiniMax (15 rounds)");
   await page.locator("#create-commander").click();
   await expect(page.locator("#challenge-map")).toHaveValue("pass");
   await fits(page);

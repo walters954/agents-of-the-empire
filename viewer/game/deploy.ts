@@ -145,7 +145,7 @@ export function deploy(params:URLSearchParams) {
           <div id="opponent-field">${playerSearch(against)}<div id="map-choice">${mapPicker(choice)}</div><p class="fine invited-map" hidden></p></div>
           <p id="mode-note" class="fine"></p>`}
         <label class="inline cadence"><input type="checkbox" id="single-turn" ${reconnect?"checked":""}><span>Pause after each model turn
-          <small id="cadence-note">No turn deadline. You can close the game and continue later.</small></span></label>
+          <small id="cadence-note">No per-turn clock. Unfinished battles cancel after 7 days.</small></span></label>
         <p class="fine">One public battle · Up to ${SHORT_ROUNDS} ${opponent?"rounds":"model turns"}. Spectators follow two rounds behind.</p>
         ${errorBox}
         <button type="submit" class="btn gold full" id="enlist" ${enabled?"":"disabled"}>${icon("swords")} <span>${saved?"Start prompt battle":"Resume battle"}</span></button>
@@ -374,7 +374,7 @@ export function deploy(params:URLSearchParams) {
           <button class="text-link" id="concede">Resign</button></div>
         <div class="booth-actions" id="complete-actions" hidden><a class="btn gold" href="#watch=${m.id}">Watch replay</a>
           <a href="#commander=${commander}" class="text-link">View record</a></div>
-        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. You can close this page.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Resume later with the same commander.":"No turn deadline. Leave and resume later with the same commander. Closing this page pauses MiniMax."}</p>
+        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. Unfinished battles cancel after 7 days.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Unfinished battles cancel after 7 days.":"Leave and resume later with the same commander. Closing this page pauses MiniMax. Unfinished battles cancel after 7 days."}</p>
         <p id="model-usage" class="fine" hidden></p>
         <div class="between"><button class="text-link" id="backup-battle">Save strategy</button><a class="text-link" id="save-exit" href="#arena">Save and exit</a></div>${errorBox}
       </section>
@@ -434,6 +434,7 @@ export function deploy(params:URLSearchParams) {
       pause.textContent=paused?(single?"Play one turn":"Resume"):"Pause";
       $("#save-exit").textContent=done?"My commanders":"Save and exit";
       pause.disabled=busy&&paused;
+      concede.textContent=state.index<2?"Cancel battle":"Resign";
       concede.disabled=busy;
       $("#form-error").textContent=fault;
       $("#form-error").hidden=!fault;
@@ -537,9 +538,13 @@ export function deploy(params:URLSearchParams) {
       } else paused=true;
       render();schedule();
     };
-    concede.onclick=()=>confirmAction("Resign battle?",m.promptBattle?
-      "After both sides move, resigning counts as an unranked loss and a win for the saved prompt. Elo stays unchanged.":
-      "After both agents move, resigning gives your rival a win.","Resign",async()=>{
+    concede.onclick=()=>{
+      const early=(state?.index??0)<2;
+      confirmAction(early?"Cancel battle?":"Resign battle?",early?
+        "Neither side will receive a win or loss.":
+        m.promptBattle?
+        "After both sides move, resigning counts as an unranked loss and a win for the saved prompt. Elo stays unchanged.":
+        "After both agents move, resigning gives your rival a win.",early?"Cancel battle":"Resign",async()=>{
       if(!state||busy)return;
       generation++;
       clearTimeout(timer);
@@ -550,6 +555,7 @@ export function deploy(params:URLSearchParams) {
       } catch(e){fault=message(e);}
       render();schedule();
     });
+    };
     document.addEventListener("visibilitychange",()=>{
       if(document.hidden) { paused=!remote;clearTimeout(timer);render(); }
       else {render();if(remote)void step();else schedule();}

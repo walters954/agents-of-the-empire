@@ -3,8 +3,8 @@ import { FIELD_IDS, isField, type Field } from "../arena/match.ts";
 import { newHandle } from "../arena/handles.ts";
 import { ApiError } from "../arena/protocol.ts";
 import {
-  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, SHORT_ROUNDS, RUNNERS, START_RATING,
-  games, globalRecord, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
+  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MATCH_TTL, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, SHORT_ROUNDS, RUNNERS, START_RATING,
+  games, globalRecord, matchExpired, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
   type Leaderboard, type MatchSummary, type ModelStanding, type Owner, type Profile, type PromptDirectory, type PromptOpponent, type RecordLine, type Standing, type Standings, type Ticket,
 } from "../arena/league.ts";
 import { hash } from "./rooms.ts";
@@ -121,13 +121,18 @@ function profile(r: Registry, m: Member, now: number): Profile {
 }
 export function account(r: Registry, m: Member, now: number, digest:string, commander?:unknown): Account {
   const h=m.owner.handle;
-  const ongoing=r.active.filter(match => sideOf(match,h)).sort((a,b)=>b.started-a.started);
+  const ongoing=r.active.filter(match => !matchExpired(match,now) && sideOf(match,h)).sort((a,b)=>b.started-a.started);
   const waiting=m.waiting && m.waiting.until > now ? m.waiting : null;
   const active=commander ? ongoing.find(match=>match.agents[sideOf(match,h)!].id===commander) ?? null :
     !waiting && ongoing.length===1 ? ongoing[0] : null;
   const invitations=r.members.filter(o=>o.waiting?.against===h && o.waiting.until>now)
-    .map(o=>({id:o.waiting!.id,handle:o.owner.handle,name:findEntry(o,o.waiting!.commander).data.name,until:o.waiting!.until,
-      ...(o.waiting!.map&&{map:o.waiting!.map})}));
+    .map(o=>{
+      const c=findEntry(o,o.waiting!.commander).data;
+      return {id:o.waiting!.id,handle:o.owner.handle,name:c.name,runner:c.runner,model:c.model,
+        ...(c.harness!==undefined&&{harness:c.harness}),
+        rounds:c.runner==="minimax"?SHORT_ROUNDS:ROUNDS,until:o.waiting!.until,
+        ...(o.waiting!.map&&{map:o.waiting!.map})};
+    });
   const access=!m.tokenHash?"unclaimed":m.agentHash===digest?"agent":"owner";
   return { ...profile(r,m,now), access, linked:!!m.agentHash, passkey:!!m.passkey, temporary:access==="owner"&&m.tokenHash!==digest,
     linkUntil:access==="owner"&&m.pair&&m.pair.until>now?m.pair.until:undefined,
@@ -193,7 +198,7 @@ export function standings(r: Registry, now: number):Leaderboard {
     .sort((x,y)=>winOrder(x.practice,y.practice)).slice(0,100);
   const players=r.members.map(m=>m.owner);
   const commanders=r.members.flatMap(m=>m.entries.map(e=>e.data));
-  const sorted=r.active.slice().sort((a,b)=>b.updated-a.updated);
+  const sorted=r.active.filter(m=>!matchExpired(m,now)).sort((a,b)=>b.updated-a.updated);
   return {
     live: sorted.filter(m=>now-m.updated<LIVE_WINDOW).slice(0,100),
     paused: sorted.filter(m=>now-m.updated>=LIVE_WINDOW).slice(0,100),
@@ -333,7 +338,14 @@ function invitationId(value:unknown) {
 // the turn advances. Keep the invitation ID out of public match data.
 const invitedMatch=(recipient:string,ticket:string)=>hash("challenge:"+recipient+":"+ticket).slice(0,20);
 
+function cancelExpired(r: Registry, now: number) {
+  const before = r.active.length;
+  r.active = r.active.filter(match => !matchExpired(match, now));
+  return r.active.length !== before;
+}
+
 function enter(r: Registry, m: Member, d: Message, now: number, against=opponentHandle(m,d)): boolean {
+  const expiredRemoved = cancelExpired(r, now);
   const {handle} = m.owner;
   const mine = findEntry(m,d.commander).data;
   const promptBattle=d.mode==="prompt";
@@ -363,7 +375,7 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
         (against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)) ||
         (chosen && chosen!==active.options.field))
       throw new ApiError(409,"This commander is already in another battle. Check status.");
-    return false;
+    return expiredRemoved;
   }
   const current = m.waiting && m.waiting.until > now ? m.waiting : null;
   if (current && (promptBattle || current.commander !== mine.id || current.against !== against))
@@ -382,7 +394,7 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
     if(ticket && opponent?.waiting?.id!==ticket)throw staleInvite();
     if (!opponent) {
       const ttl = against || d.correspondence === true ? ASYNC_QUEUE_TTL : QUEUE_TTL;
-      if (current && (against || current.until - now > ttl / 2)) return false;
+      if (current && (against || current.until - now > ttl / 2)) return expiredRemoved;
       m.waiting = { id: current?.id ?? id(), commander:mine.id, against, until:now + ttl, ...(chosen&&{map:chosen}) };
       return true;
     }
@@ -495,6 +507,7 @@ function selectCommander(r:Registry,m:Member,d:Message,against:string,now:number
   if(!ticket && waiting?.against===against)return waiting.commander;
   const busy=new Set<string>(), matching:string[]=[];
   for(const match of r.active) {
+    if(matchExpired(match,now))continue;
     const side=sideOf(match,handle);
     if(!side)continue;
     const agent=match.agents[side];

@@ -1,5 +1,5 @@
 import { activeSide, advance, begin, parseTurn, position, resign, resolvedAction, type Battle, type Turn } from "../arena/match.ts";
-import { BATTLE_ID, DELAY, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type ModelUsage, type Priority, type Spectacle } from "../arena/league.ts";
+import { BATTLE_ID, DELAY, MATCH_TTL, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, matchExpired, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type ModelUsage, type Priority, type Spectacle } from "../arena/league.ts";
 import { propose } from "../arena/commander.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { CpuCommander } from "../cpu.ts";
@@ -150,11 +150,38 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
   }
   const {g} = row;
   let etag = row.etag;
-  if (d.op === "watch") return g.battle.game.winner && now-g.updated>=REPLAY_LIFETIME ?
-    {...summary(g),turns:[],delay:0,archived:true} satisfies Spectacle : watch(g);
+  if (d.op === "watch") {
+    if (!g.battle.game.winner && matchExpired(g.match, now)) {
+      const ended = structuredClone(g);
+      ended.battle.game.winner = "draw";
+      ended.battle.game.winReason = "Battle cancelled after 7 days.";
+      ended.withdrawn = true;
+      ended.updated = g.match.started + MATCH_TTL;
+      return now - ended.updated >= REPLAY_LIFETIME ?
+        {...summary(ended),turns:[],delay:0,archived:true} satisfies Spectacle : watch(ended);
+    }
+    return g.battle.game.winner && now-g.updated>=REPLAY_LIFETIME ?
+      {...summary(g),turns:[],delay:0,archived:true} satisfies Spectacle : watch(g);
+  }
   const seat = member ? sideOf(g.match,member.owner.handle) : null;
   if (!seat) throw new ApiError(403,"This account is not commanding either side.");
   const {game,turns} = g.battle;
+  if (!game.winner && matchExpired(g.match, now)) {
+    const fresh = d.op === "duel" ? await load(store,d.id,true,members) : {g, etag};
+    const target = fresh.g;
+    if (target && !target.battle.game.winner && matchExpired(target.match, now)) {
+      target.battle.game.winner = "draw";
+      target.battle.game.winReason = "Battle cancelled after 7 days.";
+      target.withdrawn = true;
+      try {
+        await save(store,target,fresh.etag,now,digest!);
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 409)) throw err;
+      }
+    }
+    if (d.op === "duel" || d.op === "concede") return view(target ?? g, seat);
+    throw stale();
+  }
   if (d.op === "duel") {
     // A disconnected writer may have saved its turn just before the index
     // update. Reconcile on reconnect without touching the registry on polls.

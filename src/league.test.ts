@@ -199,7 +199,7 @@ test("an uninterrupted draw updates each ranking and stale games can never score
   assert.ok((await board()).players.every(p=>p.draws===1 && p.rating===1000));
   assert.equal((await call(A.key,{op:"me"})).active,null);
 });
-test("a week-long break preserves play, resumes the same turn and never awards a timeout win",async()=>{
+test("a multi-day break preserves play within 7 days and auto-cancels unfinished matches after 1 week",async()=>{
   const {pair,call,board,tick,store}=league();
   const {id,A,B}=await pair();
   const position=await call<Duel>(A.key,{op:"play",id,index:0,turn:{actions:[{type:"gather",unit_id:"Aw2"}]}});
@@ -208,11 +208,11 @@ test("a week-long break preserves play, resumes the same turn and never awards a
   const quiet=await board();
   assert.equal(quiet.live.length,0);
   assert.equal(quiet.paused[0].next,"B");
-  tick(9*86400000);
+  tick(5*86400000);
   const original=Date.now;
-  const future=original()+9*86400000;
+  const withinWeek=original()+5*86400000;
   try {
-    Date.now=()=>future;
+    Date.now=()=>withinWeek;
     assert.ok(await store.read(`league/v1/games/${id}.json`));
     const resumed=await call<Duel>(B.key,{op:"duel",id});
     assert.equal(resumed.index,1);
@@ -224,6 +224,21 @@ test("a week-long break preserves play, resumes the same turn and never awards a
     const next=await call<Duel>(A.key,{op:"duel",id});
     assert.equal(next.game.players.A.ore,12);
     assert.equal(next.index,2);
+    // Past 7 days since start, the unfinished match is cancelled automatically with no Elo change.
+    tick(2*86400000);
+    Date.now=()=>withinWeek+2*86400000;
+    const afterWeek=await board();
+    assert.equal(afterWeek.live.length,0);
+    assert.equal(afterWeek.paused.length,0);
+    assert.equal(afterWeek.players.length,0);
+    assert.equal((await call(A.key,{op:"me"})).ongoing.length,0);
+    const watched=await call<Spectacle>("",{op:"watch",id});
+    assert.equal(watched.winner,"draw");
+    assert.equal(watched.counted,false);
+    assert.match(watched.reason??"",/7 days/);
+    const cancelled=await call<Duel>(A.key,{op:"duel",id});
+    assert.equal(cancelled.match.winner,"draw");
+    assert.equal(cancelled.match.counted,false);
   } finally { Date.now=original; }
 });
 test("a named invitation survives an offline weekend alongside another commander’s ongoing game",async()=>{
@@ -251,6 +266,9 @@ test("ranked battles use 40 rounds unless a hosted commander participates",async
     const local=await enlist("visitor",{},true);
     const [first,last]=hostedOpens?[hosted,local]:[local,hosted];
     const entry=await call(first.key,{op:"enter",mode:"ranked",commander:first.id,against:last.handle,map:"pass"});
+    const inbox=(await call(last.key,{op:"me"})).invitations[0];
+    assert.equal(inbox.runner,hostedOpens?"minimax":"agent");
+    assert.equal(inbox.rounds,hostedOpens?SHORT_ROUNDS:ROUNDS);
     const accepted=await call(last.key,{op:"enter",mode:"ranked",commander:last.id,against:first.handle,invitationId:entry.waiting!.id});
     assert.deepEqual(accepted.active!.options,{field:"pass",rounds:15});
     assert.equal((await board()).live[0].options.rounds,SHORT_ROUNDS);

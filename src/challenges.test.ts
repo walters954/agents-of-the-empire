@@ -123,6 +123,10 @@ test("a new HTTP agent challenges a friend by handle, retries, and resumes the a
   assert.equal((await status(alice)).commanders[0].busy,true);
   const invite=inbox.invitations[0];
   assert.equal(invite.id,first.waiting.id);
+  assert.equal(invite.runner,"agent");
+  assert.equal(invite.model,spec.model);
+  assert.equal(invite.harness,"opencode");
+  assert.equal(invite.rounds,40);
   assert.equal(invite.until,Date.parse(first.waiting.until));
   assert.deepEqual(invite.accept,{op:"accept",against:"alice",invitationId:invite.id,commanderId:bob.commanderId});
   const [won,retried]=await Promise.all([api(bob.token,invite.accept),api(bob.token,{...invite.accept,commanderId:undefined})]);
@@ -139,7 +143,7 @@ test("a new HTTP agent challenges a friend by handle, retries, and resumes the a
   const turn=await api(firstKey,won.next);
   assert.equal(turn.match.state,"your_turn");
   await api(firstKey,turn.next);
-  tick(ASYNC_QUEUE_TTL+1);
+  tick(5*86_400_000);
   restart();
   assert.equal((await league("")).paused[0].id,id);
   assert.equal((await api(bob.token,invite.accept)).match.id,id);

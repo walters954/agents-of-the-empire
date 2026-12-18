@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import type { MatchSummary } from "../arena/league.ts";
+import { MATCH_TTL, REPLAY_LIFETIME, type MatchSummary } from "../arena/league.ts";
 import type { Lookup, Member, Registry } from "./rankings.ts";
 
 // Compose a small snapshot for the existing synchronous game rules. The
@@ -141,6 +141,14 @@ export async function persistChanges(db:PoolClient,before:Registry,after:Registr
     .filter(({m,prev})=>!equal(m,prev));
   for(const {m,prev} of changes)await saveMember(db,m,prev);
   for(const {m,prev} of changes)await saveTicket(db,m,prev);
+  for(const prev of before.active){
+    if(!after.active.some(m=>m.id===prev.id)){
+      const cancelled:MatchSummary={...prev,winner:"draw",counted:false,next:undefined,reason:"Battle cancelled after 7 days."};
+      await db.query(
+        "UPDATE empire.matches SET finished=true,counted=false,summary=$2,replay_until=coalesce(replay_until,$3) WHERE id=$1 AND NOT finished",
+        [prev.id,cancelled,prev.started+MATCH_TTL+REPLAY_LIFETIME]);
+    }
+  }
   for(const match of after.active){
     const prev=before.active.find(p=>p.id===match.id);
     if(!prev)await insertMatch(db,match);

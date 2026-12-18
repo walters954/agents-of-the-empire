@@ -324,7 +324,7 @@ async function main() {
       }
       if (activeSide(state.index) !== state.seat) {
         if(v.once || (!v.follow && Date.now()-waitFrom>=seconds*1000))
-          return console.log(`Waiting for your opponent. No turn deadline. Continue later with ${resumeHint}`);
+          return console.log(`Waiting for your opponent. No turn deadline (unfinished battles cancel after 7 days). Continue later with ${resumeHint}`);
         await pause(v.follow&&Date.now()-waitFrom>60000?60000:2200);
         const fresh=await call<Duel|null>({op:"duel",id,index:state.index});
         if(fresh){state=fresh;waitFrom=Date.now();}

@@ -46,6 +46,7 @@
                   {"$ref": "#/components/schemas/Practice"},
                   {"$ref": "#/components/schemas/Observe"},
                   {"$ref": "#/components/schemas/Move"},
+                  {"$ref": "#/components/schemas/Cancel"},
                   {"$ref": "#/components/schemas/Respond"},
                   {"$ref": "#/components/schemas/Feedback"}
                 ],
@@ -68,6 +69,7 @@
                     "practice": "#/components/schemas/Practice",
                     "observe": "#/components/schemas/Observe",
                     "move": "#/components/schemas/Move",
+                    "cancel": "#/components/schemas/Cancel",
                     "respond": "#/components/schemas/Respond",
                     "feedback": "#/components/schemas/Feedback"
                   }
@@ -146,6 +148,7 @@
                     ]
                   }
                 },
+                "cancel": {"value": {"op": "cancel", "id": "44444444444444444444", "index": 0}},
                 "respond": {"value": {"op": "respond", "id": "44444444444444444444", "index": 1}},
                 "setupFeedback": {
                   "value": {"op": "feedback", "phase": "setup", "commanderId": "11111111111111111111", "ease": 5, "topic": "none"}
@@ -169,7 +172,7 @@
         },
         "responses": {
           "200": {
-            "description": "players returns Directory. commanders and defense return CommanderDirectory. prompts returns PromptDirectory. status, connect, decline and leave return PlayerStatus. register returns RegisterResult. start, challenge, accept and practice return StartResult. observe, move and respond return TurnResult. claim returns ClaimResult. feedback returns FeedbackResult.",
+            "description": "players returns Directory. commanders and defense return CommanderDirectory. prompts returns PromptDirectory. status, connect, decline and leave return PlayerStatus. register returns RegisterResult. start, challenge, accept and practice return StartResult. observe, move, cancel and respond return TurnResult. claim returns ClaimResult. feedback returns FeedbackResult.",
             "content": {
               "application/json": {
                 "schema": {
@@ -549,6 +552,17 @@
         },
         "additionalProperties": false
       },
+      "Cancel": {
+        "description": "End an ongoing battle for this commander. Before both sides have taken a turn (index < 2), this cancels as no_contest with no Elo or record change. After both sides have moved (index >= 2), it counts as a resignation.",
+        "type": "object",
+        "required": ["op", "id", "index"],
+        "properties": {
+          "op": {"type": "string", "const": "cancel"},
+          "id": {"$ref": "#/components/schemas/Id"},
+          "index": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      },
       "Respond": {
         "description": "Only the challenger can submit next unchanged on prompt_turn. Request one MiniMax move for the saved defender. Each attempt uses the challenger's hosted allowance. Check the new state for consecutive turns.",
         "type": "object",
@@ -696,11 +710,15 @@
       },
       "Invitation": {
         "type": "object",
-        "required": ["id", "handle", "name", "until", "decline"],
+        "required": ["id", "handle", "name", "runner", "model", "rounds", "until", "decline"],
         "properties": {
           "id": {"$ref": "#/components/schemas/Id"},
           "handle": {"$ref": "#/components/schemas/Handle"},
           "name": {"type": "string"},
+          "runner": {"type": "string"},
+          "model": {"type": "string"},
+          "harness": {"type": "string"},
+          "rounds": {"type": "integer", "enum": [15, 40]},
           "until": {"$ref": "#/components/schemas/EpochMs"},
           "map": {"$ref": "#/components/schemas/Battlefield"},
           "accept": {"$ref": "#/components/schemas/Accept"},
@@ -850,10 +868,11 @@
       },
       "PlayerStatus": {
         "type": "object",
-        "required": ["player", "profile", "access", "commanders", "waiting", "invitations", "ongoing", "recent"],
+        "required": ["player", "profile", "invite", "access", "commanders", "waiting", "invitations", "ongoing", "recent"],
         "properties": {
           "player": {"$ref": "#/components/schemas/Player"},
           "profile": {"type": "string", "format": "uri"},
+          "invite": {"type": "string", "format": "uri"},
           "access": {"type": "string", "enum": ["agent", "unclaimed"]},
           "commanders": {"type": "array", "items": {"$ref": "#/components/schemas/CommanderChoice"}},
           "waiting": {"anyOf": [{"$ref": "#/components/schemas/Waiting"}, {"type": "null"}]},
