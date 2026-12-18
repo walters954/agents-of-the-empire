@@ -48,9 +48,11 @@ test("two offline CLI players can return, play by ID, copy an account and publis
   const start=["start","--once","--name","Nightfall","--prompt-file",prompt];
   try {
     await run("blue",["signup","--handle","blue"]);
-    const invite=await run("red",[...start,"--handle","red","--against","blue"]);
+    expect(await run("red",[...start,"--map","pass"],"",1)).toContain("start --against PLAYER");
+    const invite=await run("red",[...start,"--handle","red","--against","blue","--map","pass"]);
+    expect(invite).toContain("Iron Pass");
     expect(invite).toContain("seven days");
-    expect(await run("blue",["status"])).toContain("Challenge from @red");
+    expect(await run("blue",["status"])).toContain("Challenge from @red · Nightfall · Iron Pass");
     const joined=await run("blue",[...start,"--against","red"]);
     const id=joined.match(/#watch=([a-f0-9]{20})/)![1];
     const [a,b]=joined.includes("side A")?["blue","red"]:["red","blue"];

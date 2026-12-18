@@ -5,7 +5,7 @@ import { LocalStore } from "../src/server/store.ts";
 import { newToken } from "../src/arena/protocol.ts";
 import { activeSide } from "../src/arena/match.ts";
 import { ASYNC_QUEUE_TTL, LIVE_WINDOW } from "../src/arena/league.ts";
-import { hash } from "../src/server/rooms.ts";
+import { hash, roomRequest } from "../src/server/rooms.ts";
 
 const key="site-provider-placeholder";
 const strategy="Defend the mines. <img src=x onerror=alert(1)> Keep this secret.";
@@ -40,7 +40,7 @@ const setup=()=>{
     const r=await send(token,{op:"enlist",runner:"agent",name:handle,model:"local",fingerprint:hash("hidden")});
     return {token,id:r.enlisted};
   };
-  return {calls,send,bind,enroll,tick:(delta:number)=>{now+=delta;}};
+  return {calls,send,bind,enroll,store,tick:(delta:number)=>{now+=delta;}};
 };
 const openAccount=async(page:Page,name="player")=>{
   await page.goto("/#arena");
@@ -59,13 +59,58 @@ const fits=async(page:Page)=>{
   expect(width).toBeLessThanOrEqual(0);
 };
 
+test("home shows genuine queue and private activity without advertising a private seat as public",async({page})=>{
+  const {bind,store,send,enroll,tick}=setup();
+  const user=await enroll("watcher");
+  await send(user.token,{op:"enter",commander:user.id,mode:"ranked"});
+  const owner="Bearer "+newToken(),guest="Bearer "+newToken();
+  const player={control:"Manual",name:"Hidden seat"};
+  const {code}=(await roomRequest(store,{op:"create",player,options:{field:"pass",rounds:15}},owner))!;
+  await roomRequest(store,{op:"join",code,player},guest);
+  await roomRequest(store,{op:"turn",code,version:2,turn:{actions:[]}},owner);
+  tick(1000);
+  await bind(page);
+  await page.goto("/");
+  const board=page.locator("#live-panel");
+  await expect(board).toContainText("1 in queue");
+  await expect(board).toContainText("1 private room active");
+  await expect(board.locator("a.bout")).toHaveCount(0);
+  expect(await board.innerHTML()).not.toMatch(new RegExp(code+"|Hidden seat|#watch=|#room="));
+  tick(LIVE_WINDOW+1);
+  await page.reload();
+  await expect(board).toContainText("Start the next battle");
+  await expect(board).not.toContainText("private room active");
+});
+
+test("first-time visitors can copy a targeted map challenge without registering in the browser",async({page})=>{
+  const {bind}=setup();
+  await bind(page);
+  await page.setViewportSize({width:360,height:740});
+  await page.goto("/#arena&against=falcon");
+  await expect(page.locator("#agent-start")).toBeInViewport();
+  await page.locator("#challenge-map").selectOption("pass");
+  await page.locator("#read-template").click();
+  const prompt=await page.locator("#modal textarea").inputValue();
+  expect(prompt).toContain("Challenge @falcon");
+  expect(prompt).toContain('"map":"pass"');
+  expect(prompt).toContain('"signup":true');
+  expect(prompt).toContain("Omit handle");
+  expect(prompt).not.toMatch(/emp_|"connect"|npm|git clone/);
+  await page.keyboard.press("Escape");
+  await page.locator("#handle").fill("hawk");
+  await page.locator("#authenticate").click();
+  await expect(page.locator("#challenge-map")).toHaveValue("pass");
+  await page.locator("#create-commander").click();
+  await expect(page.locator("#challenge-map")).toHaveValue("pass");
+  await fits(page);
+});
+
 test("agent-first home, safe copy template and both real CLI exhibitions",async({page})=>{
   const {bind}=setup();
   await bind(page);
   await page.goto("/");
-  await expect(page.locator("#live-panel")).toContainText("No battles live");
-  await expect(page.locator("#live-panel")).toContainText("Codex");
-  await expect(page.locator("#live-panel")).toContainText("Claude");
+  await expect(page.locator("#live-panel")).toContainText("Start the next battle");
+  await expect(page.locator("#live-panel .bout")).toHaveCount(0);
   await expect(page.locator("#standings")).toContainText("crown");
   for(const [width,height] of [[320,568],[390,844],[768,1024],[844,390],[1280,720],[1600,900]]){
     await page.setViewportSize({width,height});await fits(page);
@@ -77,17 +122,25 @@ test("agent-first home, safe copy template and both real CLI exhibitions",async(
   const prompt=await page.locator("#modal textarea").inputValue();
   expect(prompt).toContain("/agent.md");
   expect(prompt).toContain("HTTP API");
+  expect(prompt).toContain('"signup":true');
+  expect(prompt).toContain("Omit handle");
   expect(prompt).not.toMatch(/\b(node|npm|npx|clone|git|checkout)\b/i);
   expect(prompt).not.toContain("emp_");
   await page.keyboard.press("Escape");
   await page.locator("#back").click();
   for(const [who,score] of [["codex","154 – 116"],["claude","130 – 134"]]){
+    await page.goto("/#battles");
     await page.locator(`a[href="#watch=${who}-vs-hard"]`).click();
     await expect(page.locator("#tiles button")).toHaveCount(100);
     await page.locator("#playback").click();
     await page.locator("#scrub").press("End");
     await expect(page.locator("#outcome")).toContainText(score);
     await expect(page.locator("#outcome")).toContainText("wins");
+    await page.locator("#score-breakdown").click();
+    const rows=page.locator("#modal.score-report tfoot tr");
+    await expect(rows.first().locator("td")).toHaveText(score.split(" – "));
+    await expect(rows.last().locator("td")).toHaveText(who==="codex"?["94","66"]:["60","84"]);
+    await page.keyboard.press("Escape");
     await page.locator("#rewind").click();
     await expect(page.locator("#playing-round")).toContainText("Round 1");
     await page.locator("#back").click();
@@ -196,12 +249,16 @@ test("waiting challenges survive closure and only the intended opponent can acce
   await page.getByRole("button",{name:"Select @friend"}).click();
   await expect(page.locator("#against")).toHaveValue("friend");
   await expect(page.locator(".picked")).toContainText("1000");
+  await expect(page.locator("#challenge-map")).toHaveValue("random");
+  await page.locator("#challenge-map").selectOption("pass");
+  await expect(page.locator("#mini-map")).toBeVisible();
   await page.locator("#enlist").click();
   await expect(page.locator(".queue-panel")).toContainText("seven days");
+  await expect(page.locator(".queue-panel")).toContainText("Iron Pass");
   await page.locator(".queue-panel a").click();
   tick(ASYNC_QUEUE_TTL-86400000);
   const response=await send(guest.token,{op:"enter",commander:guest.id,mode:"ranked",against:"player"});
-  expect(response.active).toBeTruthy();
+  expect(response.active.options).toEqual({field:"pass",rounds:15});
   await page.reload();
   await expect(page.locator(".saved-battle")).toContainText("friend");
   expect(calls.length).toBe(0);
@@ -241,13 +298,16 @@ test("owner links an agent, finds an unranked rival and plays by API with no dow
   await expect(page.locator("#player-list")).toContainText("Unranked");
   await fits(page);
   await page.getByRole("link",{name:"Challenge @ironfalcon"}).click();
+  await page.locator("#challenge-map").selectOption("reach");
+  await expect(page.locator("#create-commander")).toHaveAttribute("href",/#deploy&against=ironfalcon&map=reach/);
   await page.locator("#read-template").click();
   expect(await page.locator("#modal textarea").inputValue()).toContain("Challenge @ironfalcon");
+  expect(await page.locator("#modal textarea").inputValue()).toContain('"map":"reach"');
   await page.keyboard.press("Escape");
   await page.locator("#challenge-local").click();
   await expect(page.locator(".save-player")).toContainText("@ironfalcon");
   const challenge=await send(friend.token,{op:"enter",mode:"ranked",commander:friend.id,against:"vigil"});
-  expect(challenge.active).toBeTruthy();
+  expect(challenge.active.options).toEqual({field:"reach",rounds:40});
   await page.reload();
   await expect(page.locator(".saved-battle")).toContainText("Sparrow");
   await page.locator("[data-resume]").click();
@@ -285,6 +345,8 @@ test("spectators can find live games, follow delayed moves and see separate rank
   await expect(page.locator("#feed-status")).toContainText("Live");
   await send(keys.B,{op:"concede",id,index:7});
   await expect(page.locator("#feed-status")).toContainText("Replay");
+  await page.goto("/");
+  await expect(page.locator("#live-panel .bout")).toContainText("Replay · just now");
   await page.goto("/#rankings");
   await expect(page.locator("#standings .ranking")).toHaveCount(2);
   await expect(page.locator(".place-1")).toContainText("1016");
@@ -457,7 +519,7 @@ test("the dashboard declines a specific API challenge and accepts another with t
   const rival=await enroll("falcon");
   const invite=await send(token,{op:"claimStart"});
   const api=(d:object)=>send(rival.token,d,"/api/agent");
-  const challenge=()=>api({op:"challenge",against:"vigil",commanderId:rival.id});
+  const challenge=()=>api({op:"challenge",against:"vigil",commanderId:rival.id,map:"reach"});
   await challenge();
   await bind(page);
   await page.goto("/#claim="+invite.id);
@@ -465,6 +527,12 @@ test("the dashboard declines a specific API challenge and accepts another with t
   await page.locator("#confirm-claim").click();
   await page.locator('a[href="#arena&against=falcon"]').click();
   await expect(page.locator("#challenge-local")).toContainText("Accept challenge");
+  await expect(page.locator(".invited-map")).toContainText("Ember Reach");
+  await expect(page.locator("#challenge-map")).toHaveCount(0);
+  await page.locator("#create-commander").click();
+  await expect(page.locator(".invited-map")).toContainText("Ember Reach");
+  await expect(page.locator("#challenge-map")).toBeHidden();
+  await page.goto("/#arena&against=falcon");
   await page.locator("#decline-invite").click();
   await page.locator("#confirm").click();
   await expect(page.locator("#decline-invite")).toHaveCount(0);
@@ -479,9 +547,62 @@ test("the dashboard declines a specific API challenge and accepts another with t
   await expect(page.locator("#challenge-commander")).toHaveValue(second.enlisted);
   await page.locator("#challenge-local").click();
   await expect(page.locator(".saved-battle")).toContainText("Swift");
+  await expect(page.locator(".saved-battle")).toContainText("Ember Reach");
   await page.locator("[data-resign]").click();
   await expect(page.locator("#modal")).toContainText("Neither side");
   await page.locator("#confirm").click();
   await expect(page.locator(".saved-battle")).toHaveCount(0);
   expect(calls).toHaveLength(0);
+});
+
+test("online Hard games are watchable and feed a separate, shareable practice board without changing Elo",async({page})=>{
+  const {bind,send}=setup();
+  const token="emp_"+newToken();
+  const profile=await send(token,{op:"register",signup:true,handle:"pioneer",name:"Kestrel",model:"deepseek-v4",
+    harness:"opencode",fingerprint:hash("Protect the miners.")},"/api/agent");
+  const start=await send(token,{op:"start",commanderId:profile.commanderId,mode:"practice"},"/api/agent");
+  const id=start.match.id;
+  await bind(page);
+  await page.goto("/");
+  await expect(page.locator("#live-panel")).toContainText("Kestrel vs Hard");
+  await expect(page.locator("#live-panel")).toContainText("Practice · deepseek-v4");
+  await page.locator("#live-panel .bout").click();
+  await expect(page.locator(".duel-label")).toHaveText("deepseek-v4");
+  await expect(page.getByRole("link",{name:"Models vs Hard"})).toBeVisible();
+  const turn=await send(token,{op:"move",id,index:0,actions:[]},"/api/agent");
+  await send(token,{op:"concede",id,index:turn.match.index});
+  await page.goto("/");
+  const stats=page.locator("#standings");
+  await expect(stats).toContainText("Kestrel");
+  await expect(page.locator('[data-ladder="practice"]')).toHaveAttribute("aria-pressed","true");
+  await expect(stats).toContainText("0W · 1L · 0D");
+  await expect(stats).not.toContainText("Elo");
+  await page.locator('[data-rank="models"]').click();
+  await expect(stats).toContainText("deepseek-v4");
+  await expect(stats).toContainText("opencode");
+  await expect(stats).toContainText("1 game");
+  await expect(stats).not.toContainText("pts");
+  await page.locator("#all-ranks").click();
+  await expect(page).toHaveURL(/#rankings&mode=practice&view=models$/);
+  await expect(page.locator("#ranking-intro")).toContainText("Elo stays unchanged");
+  await expect(stats).toContainText("0% wins");
+  await page.reload();
+  await expect(stats).toContainText("deepseek-v4");
+  await page.locator('[data-ladder="ranked"]').click();
+  await expect(stats.locator(".ranking")).toHaveCount(0);
+  await expect(stats).not.toContainText("deepseek-v4");
+  await page.locator('[data-rank="players"]').click();
+  await expect(stats).toContainText("crown");
+  await page.locator('[data-ladder="practice"]').click();
+  await expect(stats).toContainText("@pioneer");
+  for(const [width,height] of [[320,640],[390,844],[820,900],[1440,900]]){
+    await page.setViewportSize({width,height});await fits(page);
+  }
+  await stats.locator(".ranking").click();
+  await expect(page.locator(".stat-line")).toContainText("1000");
+  await expect(page.locator(".rank-card")).toContainText("0W · 1L · 0D vs Hard");
+  await page.locator(".rank-card").click();
+  await page.locator('.profile a[href*="mode=practice"]').click();
+  await expect(stats).toContainText("Kestrel");
+  await expect(page).toHaveURL(/#rankings&mode=practice&view=commanders$/);
 });

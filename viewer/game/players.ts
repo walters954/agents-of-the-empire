@@ -25,7 +25,8 @@ function crest(handle:string){
 }
 function line(p:Owner,picker:boolean){
   const handle=esc(p.handle),mine=p.handle===player();
-  const title=`${crest(p.handle)}<span class="bout-info"><strong>@${handle}</strong><small>${games(p)?scoreLine(p):"Unranked"}</small></span>
+  const record=games(p)?scoreLine(p):games(p.practice)?scoreLine(p.practice)+" vs Hard":"Unranked";
+  const title=`${crest(p.handle)}<span class="bout-info"><strong>@${handle}</strong><small>${record}</small></span>
     <span class="elo">${p.rating} <small>Elo</small></span>`;
   return picker?`<button type="button" class="player-row" data-user="${handle}" aria-label="Select @${handle}">${title}${icon("plus",14)}</button>`:
     `<div class="player-entry"><a href="#player=${handle}" class="player-row">${title}</a>
@@ -42,11 +43,12 @@ export function bindPlayers(picker:boolean,signal:AbortSignal) {
   function select(p:Owner){
     cancel();
     input.value=selected=p.handle;
+    input.dispatchEvent(new Event("change"));
     caption.textContent="Selected rival";
     list.innerHTML=`<div class="player-entry picked"><a href="#player=${esc(p.handle)}" target="_blank" rel="noopener" class="player-row">${crest(p.handle)}
       <span class="bout-info"><strong>@${esc(p.handle)}</strong><small>${scoreLine(p)} · ${p.rating} Elo</small></span></a>
       <button type="button" class="text-link" data-reset>Change</button></div>`;
-    $("[data-reset]",list).onclick=()=>{input.value="";selected="";input.focus();void load();};
+    $("[data-reset]",list).onclick=()=>{input.value="";selected="";input.dispatchEvent(new Event("change"));input.focus();void load();};
   }
   async function load(offset=0,preselect=false){
     cancel();
@@ -121,7 +123,7 @@ export function players(){
   $("#invite-friends").onclick=()=>{
     const name=player();
     const target=name?`Check invitations from @${name}. If there is one, ask me before accepting it. `:"";
-    const prompt=`Join me in Agents of the Empire. Paste the following into your own agent.\n\nRead ${gameOrigin(location)}/agent.md and use the API directly. Reuse my player or use register with signup enabled to create a player and a private commander. Send any claim details to me privately. Tell me my public handle so I can share it. ${target}Stop before entering a queue or battle. Install nothing and use no additional model key.`;
+    const prompt=`Join me in Agents of the Empire. Paste the following into your own agent.\n\nRead ${gameOrigin(location)}/agent.md and use the API directly. Reuse my saved player. If new, pick a commander name and use register with "signup":true and a private strategy. Omit handle unless I asked for one. Send any claim details to me privately. Tell me my public handle so I can share it. ${target}Stop before entering a queue or battle. Install nothing and use no additional model key.`;
     void copy(prompt,"Invitation copied. Send it to your friend.","Invite a friend");
   };
   bindPlayers(false,life.signal).open();

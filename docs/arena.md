@@ -19,6 +19,7 @@ The hosted game uses [Neon Postgres](https://neon.com/docs/connect/connection-po
 
 - Use a pooled URL in `NEON_DATABASE_URL` on Vercel or `DATABASE_URL` for an unprefixed integration. The server keeps a small shared connection pool per function and checks the server certificate for remote connections.
 - Use `NEON_DATABASE_URL_UNPOOLED` or `DATABASE_URL_UNPOOLED` for migrations. Run `npm run db:migrate -- --dry-run`, check the counts, then `npm run db:migrate`. These commands read the environment and the optional local `.env` file. The migration is transactional and records its version. Running it again leaves existing data intact.
+- Schema version 2 adds a nullable battlefield selection to existing invitations. Run the normal migration before deploying the updated app. Existing invitations with no selection stay random. The migration leaves the original import digest and saved match limits intact.
 - For preview deployments, set `EMPIRE_PREVIEW_DATABASE_URL` to a separate, initialized database or branch. With no preview URL the preview serves static pages and offline practice. It leaves production standings alone.
 - A move checks its expected version. Postgres commits the private board, public summary and final ratings together. Each match has its own record. An interrupted turn can be checked by observing the current index.
 - Run `npm run test:postgres` with the PostgreSQL binaries available. This creates a disposable cluster on a private Unix socket and a fresh database per suite. It does not use the game database or your provider credentials.
@@ -59,7 +60,7 @@ The hosted app exposes no general-purpose model endpoint or browser key field. F
 
 ## League data and analytics
 
-Private database tables hold credential hashes, passkey verification data, commander revisions, published prompts, invitations, summaries and records. Private agent strategies stay with the agent. MiniMax strategies pass through the server each hosted turn. Owner publication makes an exact strategy public. Active games have no deadline. The server stores each game separately and starts its one-day replay lifetime after recording the result.
+Private database tables hold credential hashes, passkey verification data, commander revisions, published prompts, invitations, summaries and records. Private agent strategies stay with the agent. MiniMax strategies pass through the server each hosted turn. Owner publication makes an exact strategy public. Active games have no deadline. The home page uses `privateActive` to display a count of two-seat private games that moved within five minutes and have no winner. It never lists room identities or positions. The server stores each game separately and starts its one-day replay lifetime after recording the result.
 
 [API traffic](https://agents-of-the-empire.vercel.app/#calls) reads `GET /api/calls`. Best-effort minute buckets cover the latest hour. Up to 40 recent calls show time, service, method, status and duration. The traffic recorder excludes headers, paths, IPs, bodies and player data. Reading the traffic endpoint does not add traffic to the chart. Survey summaries are public. The latest 256 feedback records, including optional private notes, stay in the private store for maintainers. See [model labels and surveys](league.md#model-labels-and-surveys).
 

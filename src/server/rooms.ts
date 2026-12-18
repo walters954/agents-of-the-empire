@@ -1,4 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
+import { LIVE_WINDOW } from "../arena/league.ts";
 import { advance, activeSide, begin, object, parseOptions, parseTurn, position, resign, type Battle } from "../arena/match.ts";
 import { ApiError, CODE, CONTROLS, NAME, ROOM_LIFETIME, type RoomView, type Seat } from "../arena/protocol.ts";
 import type { PlayerId } from "../rules.ts";
@@ -17,8 +18,19 @@ interface Room {
 
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const invite = () => Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join("");
-const key = (code: string) => `arena/v1/rooms/${code}.json`;
+const roomPrefix = "arena/v1/rooms/";
+const key = (code: string) => `${roomPrefix}${code}.json`;
 export const hash = (x: string) => createHash("sha256").update(x).digest("hex");
+
+// Once play starts, only a committed turn refreshes an unfinished room.
+// Polls never save, and a rematch starts with an empty history.
+export function activeRoom(path:string, value:unknown, now:number):boolean {
+  if (!path.startsWith(roomPrefix)) return false;
+  const room = value as Room;
+  const updated = room.expires - ROOM_LIFETIME;
+  return updated > now - LIVE_WINDOW && updated <= now && !!room.players.A && !!room.players.B &&
+    room.battle.turns.length > 0 && room.battle.game.winner === null;
+}
 
 function player(data: unknown, digest: string): Player {
   const control = CONTROLS.find(c => object(data) && data.control === c);

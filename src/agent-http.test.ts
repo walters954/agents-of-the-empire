@@ -4,7 +4,7 @@ import { createLeague } from "./server/league.ts";
 import { LocalStore } from "./server/store.ts";
 import { newToken } from "./arena/protocol.ts";
 import { hash } from "./server/rooms.ts";
-import { ASYNC_QUEUE_TTL, CLAIM_TTL } from "./arena/league.ts";
+import { ASYNC_QUEUE_TTL, CLAIM_TTL, ROUNDS } from "./arena/league.ts";
 
 const site="https://arena.example";
 const key=()=>"emp_"+newToken();
@@ -59,6 +59,9 @@ test("HTTP-only clients play a ranked game through the advertised actions with a
   const next=await api(side.A,wait.next);
   assert.equal(next.match.state,"your_turn");
   assert.match(next.observation,/You are player A/);
+  assert.match(next.observation,/Round 1 initiative: A then B/);
+  assert.match(next.observation,/Command points are for owner orders only/);
+  assert.doesNotMatch(next.observation,/YOUR PLAN FROM LAST TURN/);
   assert.doesNotMatch(next.observation,/Bw5/);
   assert.deepEqual(next.next,{op:"move",id,index:0,actions:[]});
   next.next.actions.push({type:"gather",unit_id:"Aw2"});
@@ -67,18 +70,22 @@ test("HTTP-only clients play a ranked game through the advertised actions with a
   await api(side.A,next.next,409);
   tick(ASYNC_QUEUE_TTL+86400000);
   let last;
-  for(let i=1;i<30;i++){
+  assert.equal(first.match.rounds,40);
+  for(let i=1;i<2*ROUNDS;i++){
     const acting=side[i%4===0||i%4===3?"A":"B"];
     const view=await api(acting,{op:"observe",id});
     assert.equal(view.match.index,i);
+    if(i===30)assert.equal(view.match.round,16);
     assert.equal(view.match.state,"your_turn");
     last=await api(acting,view.next);
   }
   assert.equal(last.match.state,"finished");
-  // Initiative alternates. With 15 rounds, B submits the last move.
-  assert.equal(last.match.side,"B");
-  assert.equal(last.match.result,"loss");
-  assert.equal(last.player.rating,984);
+  // Initiative alternates. A closes round 40, B closed the old round 15.
+  assert.equal(last.match.side,"A");
+  assert.equal(last.match.round,ROUNDS);
+  assert.equal(last.match.result,"win");
+  assert.equal(last.player.rating,1016);
+  assert.equal((await api(side.B,{op:"observe",id})).player.rating,984);
   const outcome=await api(side.A,{op:"observe",id});
   assert.equal(outcome.match.result,"win");
   assert.equal(outcome.player.rating,1016);

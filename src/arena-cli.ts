@@ -8,7 +8,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "
 import { setTimeout as pause } from "node:timers/promises";
 import { ACCOUNT_KEY, AGENT_NAME, BATTLE_ID, HANDLE, PRIORITIES, PROMPT_MAX, SITE, fingerprint, fullname, matchTitle, scoreLine,
   type Account, type Claim, type Duel, type MatchInfo, type Runner } from "./arena/league.ts";
-import { activeSide, parseTurn } from "./arena/match.ts";
+import { newHandle } from "./arena/handles.ts";
+import { activeSide, FIELDS, isField, parseTurn } from "./arena/match.ts";
 import { newToken, ApiError, post } from "./arena/protocol.ts";
 import { propose } from "./arena/commander.ts";
 import { makeCommander, type CommanderConfig, type Commander } from "./commanders.ts";
@@ -23,8 +24,9 @@ const usage = `npm run -s arena -- start [--handle player] [--name Falcon] [--pr
   --card path.json    Run a trusted local agent card
   --once              Queue for up to seven days and return after at most one agent turn
   --follow            Keep a linked automatic runner open until this one game ends
-  --practice          Face Hard immediately, outside the rankings
-  --against PLAYER    Pair with a player who also names you
+  --practice          Face Hard immediately on the practice board
+  --against PLAYER    Challenge a player or accept their invitation
+  --map MAP           Choose random (default), valley, pass or reach for an outgoing challenge
   --wait SECONDS      Queue time (default 60, up to 600)
   --practice-if-idle  Play Hard if the open queue is empty after waiting
   --url ORIGIN        Defaults to ${SITE}
@@ -44,13 +46,12 @@ const { values:v, positionals } = parseArgs({
   options:{
     url:{type:"string",default:SITE}, handle:{type:"string"}, name:{type:"string"}, id:{type:"string"},
     "prompt-file":{type:"string"}, "owner-file":{type:"string"}, card:{type:"string"}, backend:{type:"string"}, model:{type:"string"},
-    once:{type:"boolean"},follow:{type:"boolean"},wait:{type:"string",default:"60"}, against:{type:"string"}, practice:{type:"boolean"},
+    once:{type:"boolean"},follow:{type:"boolean"},wait:{type:"string",default:"60"}, against:{type:"string"}, map:{type:"string"}, practice:{type:"boolean"},
     "practice-if-idle":{type:"boolean"}, help:{type:"boolean"},
   },
 });
 const action = positionals[0];
 const localKey = () => "emp_" + newToken();
-const newHandle = () => "agent-" + randomBytes(4).toString("hex");
 const defaultPrompt = "Grow to four workers. Secure nearby ore and train soldiers from one barracks. Focus fire and attack the opposing HQ as a group. Protect your economy.";
 const read = (path:string) => readFileSync(path === "-" ? 0 : path,"utf8").trim();
 function inputJson() {
@@ -122,6 +123,8 @@ async function main() {
     throw new Error("Use --follow on start or resume for one automatic battle.");
   if(v.id && !BATTLE_ID.test(v.id)) throw new Error("Use a valid match or commander ID.");
   if (v.against && (v.practice || v["practice-if-idle"] || !HANDLE.test(v.against))) throw new Error("Use --against with another player’s handle and no practice flags.");
+  if(v.map!==undefined && (action!=="start" || !v.against || (v.map!=="random" && !isField(v.map))))
+    throw new Error("Use --map random, valley, pass or reach with start --against PLAYER.");
   const ownerFile=v["owner-file"];
   if(ownerFile&&action!=="publish" && action!=="private")throw new Error("Use the private owner file only for a visibility change.");
   const stored = ownerFile?JSON.parse(read(ownerFile)):existsSync(path) ? JSON.parse(read(path)) : null;
@@ -196,11 +199,11 @@ async function main() {
     identify(account);
     for (const c of account.commanders)
       console.log(`${fullname(c)} · ${c.rating} Elo · ${scoreLine(c)} · ${c.published?"public":"private"} · ${site}/#commander=${c.id}`);
-    if (account.waiting) console.log(`Queued${account.waiting.against?" vs @"+account.waiting.against:""} until ${new Date(account.waiting.until).toISOString()}`);
-    for (const i of account.invitations) console.log(`Challenge from @${i.handle} · ${i.name} · use start --against ${i.handle} to accept`);
+    if (account.waiting) console.log(`Queued${account.waiting.against?" vs @"+account.waiting.against+" · "+(account.waiting.map?FIELDS[account.waiting.map].name:"Random map"):""} until ${new Date(account.waiting.until).toISOString()}`);
+    for (const i of account.invitations) console.log(`Challenge from @${i.handle} · ${i.name} · ${i.map?FIELDS[i.map].name:"Random map"} · use start --against ${i.handle} to accept`);
     for (const m of account.ongoing) {
       const side=m.agents.A.handle===handle?"A":"B";
-      console.log(`${m.next===side?"Your turn":"Waiting"} · ${fullname(m.agents[side])} vs ${fullname(m.agents[side==="A"?"B":"A"])} · Round ${m.round} · ${site}/#watch=${m.id}`);
+      console.log(`${m.next===side?"Your turn":"Waiting"} · ${fullname(m.agents[side])} vs ${fullname(m.agents[side==="A"?"B":"A"])} · ${FIELDS[m.options.field].name} · Round ${m.round}/${m.options.rounds} · ${site}/#watch=${m.id}`);
       const playing=m.agents[side];
       if (playing.runner==="minimax") console.log(`Reconnect your browser model at ${site}/#arena`);
       else {
@@ -236,6 +239,8 @@ async function main() {
       if(previous && previous.runner==="minimax")throw new Error("Reconnect your browser commander on the player page.");
       const saved=previous?savedStrategy(previous.id):undefined;
       if(previous && !saved && !v.card && !v["prompt-file"])throw new Error("Use the original --card or --prompt-file and runner options on this device.");
+      const incoming=account.invitations.find(i=>i.handle===v.against);
+      if(incoming && v.map!==undefined)throw new Error("An incoming invitation already sets the map. Omit --map to accept.");
       const spec = runner(saved);
       driver=spec.driver;
       if(v.follow&&!driver)throw new Error("Choose an automatic runner with --backend or --card to use --follow.");
@@ -247,7 +252,7 @@ async function main() {
       console.log(`Commander ${site}/#commander=${commander}`);
       if (action === "start") {
         if(activeFor(commander))throw new Error(`This commander is busy. Use resume --id ${activeFor(commander)!.id} or create a different commander.`);
-        const enter = (mode:string) => call({op:"enter",mode,commander,against:v.against,correspondence:v.once||v.follow});
+        const enter = (mode:string) => call({op:"enter",mode,commander,against:v.against,invitationId:incoming?.id,map:v.against&&!incoming?v.map??account.waiting?.map??"random":undefined,correspondence:v.once||v.follow});
         account=await enter(v.practice?"practice":"ranked");
         const started=Date.now();
         const until=v.follow&&account.waiting?account.waiting.until:started+(v.once?0:seconds*1000);
@@ -258,7 +263,7 @@ async function main() {
         }
         if(v.follow&&account.waiting)account=await me();
         if(account.waiting && (v.once || v.against)){
-          if(v.against)console.log(`Challenge ${site}/#arena&against=${handle}`);
+          if(v.against)console.log(`Challenge ${site}/#arena&against=${handle} · ${account.waiting.map?FIELDS[account.waiting.map].name:"Random map"}`);
           return console.log("Saved in queue for up to seven days. Use status to check for a game or leave to cancel.");
         }
         if(account.waiting) account=v["practice-if-idle"] ? await enter("practice") :

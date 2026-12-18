@@ -94,7 +94,7 @@ async function exerciseLeague(t:TestContext,store:()=>Store,reconnect:()=>Promis
 
   await t.test("signup, invitation retries, racing moves, private feedback and a week offline",async()=>{
     const receiver=await register("raven"),sender=key(),handle=prefix+"eagle";
-    const challenge={...signup(handle),op:"challenge",against:receiver.handle};
+    const challenge={...signup(handle),op:"challenge",against:receiver.handle,map:"pass"};
     const attempts=await Promise.all([api(sender,signup(handle)),api(sender,challenge),api(sender,challenge)]);
     assert.equal(attempts.filter(r=>r.privateClaim).length,1);
     assert.equal(new Set(attempts.map(r=>r.commanderId)).size,1);
@@ -103,9 +103,13 @@ async function exerciseLeague(t:TestContext,store:()=>Store,reconnect:()=>Promis
     await reconnect();
     const invite=(await status(receiver.token)).invitations[0];
     assert.equal(invite.id,ticket);
+    assert.equal(invite.map,"pass");
+    await api(receiver.token,{...invite.accept,map:"valley"},400);
     const [first,retry]=await Promise.all([api(receiver.token,invite.accept),api(receiver.token,invite.accept)]);
     const {id}=first.match;
     assert.equal(retry.match.id,id);
+    assert.equal(retry.match.map,"pass");
+    assert.equal((await watch(id)).options.field,"pass");
     assert.equal((await status(sender)).waiting,null);
     assert.equal((await status(receiver.token)).invitations.length,0);
     assert.equal((await board()).live.filter(m=>m.id===id).length,1);

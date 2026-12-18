@@ -1,4 +1,4 @@
-import type { Options, Position, Turn } from "./match.ts";
+import type { Field, Options, Position, Turn } from "./match.ts";
 import type { PlayerId } from "../rules.ts";
 
 export const SITE = "https://agents-of-the-empire.vercel.app";
@@ -17,7 +17,10 @@ export const ACCOUNT_KEY = /^emp_[a-f0-9]{64}$/;
 export const CLAIM_TTL = 15*60_000;
 export const CLAIM_CODE = /^[0-9A-F]{10}$/;
 export const normalizeClaim=(code:string)=>code.toUpperCase().replace(/[\s-]/g,"");
-export const ROUNDS = 15;
+// Freeze the limit when a match is created. Older games keep their own
+// options. Hard is a fixed benchmark, and MiniMax keeps its original budget.
+export const ROUNDS = 40;
+export const SHORT_ROUNDS = 15;
 // Activity is a display signal only. There is no deadline for a turn.
 export const LIVE_WINDOW = 5 * 60_000;
 export const ASYNC_QUEUE_TTL = 7 * 86_400_000;
@@ -82,6 +85,7 @@ export interface Ticket {
   commander: string;
   until: number;
   against: string;
+  map?: Field;
 }
 export interface Account extends Profile {
   access: "owner" | "agent" | "unclaimed";
@@ -92,7 +96,7 @@ export interface Account extends Profile {
   enlisted?: string;
   active: MatchSummary | null;
   ongoing: MatchSummary[];
-  invitations: { id:string; handle:string; name:string; until:number }[];
+  invitations: { id:string; handle:string; name:string; until:number; map?:Field }[];
   waiting: Ticket | null;
 }
 export interface ClaimInfo { id:string; handle:string; until:number }
@@ -122,6 +126,7 @@ export interface Duel extends Position {
   match: MatchSummary;
   seat: PlayerId;
   rejected?: number;
+  rejections?: Array<{index:number; reason:string}>;
   usage?: ModelUsage;
   directive?: Directive;
 }
@@ -133,11 +138,16 @@ export interface ModelStanding extends RecordLine {
   players:number;
   harnesses:string[];
 }
-export interface Leaderboard {
+export interface Standings {
   models:ModelStanding[];
   players: Owner[];
   commanders: Commander[];
+}
+export interface Leaderboard extends Standings {
+  practice: Standings;
   live: MatchSummary[];
+  /** Anonymous count only. Omitted when the store has no room index. */
+  privateActive?: number;
   paused: MatchSummary[];
   recent: MatchSummary[];
   waiting: number;

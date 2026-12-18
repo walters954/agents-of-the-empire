@@ -1,6 +1,7 @@
 import { REALM } from "../art/realm.js";
 import { HANDLE, SITE, fingerprint, gameOrigin } from "../../src/arena/league.ts";
 import { begin } from "../../src/arena/match.ts";
+import { mapInstruction, selectedMap } from "./challenge-map.ts";
 import { applyAction } from "../../src/sim.ts";
 
 const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -39,10 +40,12 @@ function personalize(){
   const valid=HANDLE.test(name);
   friend.setAttribute("aria-invalid",String(!valid));
   element("friend-note").textContent=valid?(input?`Challenge @${name}`:"Example with @ironfalcon"):"Use a player name of 3–20 letters, numbers, _ or -. Start with a letter.";
-  duel.textContent=example.replaceAll("@ironfalcon","@"+(valid?name:"ironfalcon"));
+  duel.textContent=example.replaceAll("@ironfalcon","@"+(valid?name:"ironfalcon"))
+    .replace("Use a random map when sending.",mapInstruction(selectedMap()));
   duelCopy.disabled=!valid;
 }
 friend.oninput=personalize;
+element<HTMLSelectElement>("challenge-map").onchange=personalize;
 personalize();
 
 const strategy=element<HTMLTextAreaElement>("sample-strategy");
@@ -79,6 +82,8 @@ for(const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]"))
       await navigator.clipboard.writeText(source.textContent!.trim());
       notice.textContent="Copied to clipboard";
     }catch{
+      const detail=source.closest("details");
+      if(detail)detail.open=true;
       const range=new Range();
       range.selectNodeContents(source);
       const selection=window.getSelection();

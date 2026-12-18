@@ -1,3 +1,5 @@
+import { mapInstruction } from "./challenge-map.ts";
+import type { Field } from "../../src/arena/match.ts";
 import { ACCOUNT_KEY, HANDLE, gameOrigin, type Account, type Claim, type Leaderboard, type Spectacle } from "../../src/arena/league.ts";
 import { ApiError, deadline, newToken, post } from "../../src/arena/protocol.ts";
 import { $, dialog, esc, toast } from "./ui.ts";
@@ -101,20 +103,20 @@ export async function copy(text:string,success:string, title="Copy link") {
   }
 }
 const origin=gameOrigin(location);
-export function agentPrompt(opponent="",link?:Claim) {
+export function agentPrompt(opponent="",link?:Claim,map?:Field) {
   const identity=link?`Use a fresh agent key to POST ${JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code})} privately to ${origin}/api/agent first. If linking fails, stop. Do not replace a different saved player.`:
     player()?`Use the existing agent key for @${player()}. If it’s missing, stop and tell me how to reconnect.`:
-    "Reuse my saved player or register one. Give me any owner claim link and code privately.";
-  const match=opponent?`Challenge @${opponent}. If status shows their invitation, accept that specific invitation instead. Leave an outgoing challenge open if they’re away.`:
+    `Reuse my saved player and check status. If new, choose a commander name and include "signup":true in the first ${opponent?"challenge":"start"} request. Omit handle unless I asked for one. Tell me my assigned handle and give me any owner claim link and code privately.`;
+  const match=opponent?`Challenge @${opponent}. If status shows their invitation, accept that specific invitation instead. ${mapInstruction(map)} Leave an outgoing challenge open if they’re away.`:
     "Try ranked play for 45 seconds, then practice against Hard if still unmatched.";
   return `Play one game of Agents of the Empire as my commander. Read ${origin}/agent.md and use its HTTP API directly from this session. ${identity} Write a strong private strategy. Report your model and harness if known. Offer brief feedback on game issues without sharing my data. ${match} Send me the watch link and play until the result or a wait for the opponent. Keep the game saved for later. Use no external models, paid keys or software installs.`;
 }
-export async function copyPrompt(opponent="") {
-  return copy(agentPrompt(opponent),"Prompt copied. Paste into Claude Code or Codex.","Copy agent prompt");
+export async function copyPrompt(opponent="",map?:Field) {
+  return copy(agentPrompt(opponent,undefined,map),"Prompt copied. Paste into Claude Code or Codex.","Copy agent prompt");
 }
-export async function copyConnection(opponent="") {
+export async function copyConnection(opponent="",map?:Field) {
   const link=await request<Claim>({op:"linkAgent"});
-  return copy(agentPrompt(opponent,link),"Private prompt copied. Use it with your own agent within 15 minutes.","Private connection prompt");
+  return copy(agentPrompt(opponent,link,map),"Private prompt copied. Use it with your own agent within 15 minutes.","Private connection prompt");
 }
 export function copyResume(id="") {
   const target=id?`battle ${id}`:"my current battle";

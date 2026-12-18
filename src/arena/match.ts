@@ -2,7 +2,7 @@
 // truth for a turn is the sequence of legal actions applied by the sim.
 import { MAP, RULES, type PlayerId } from "../rules.ts";
 import {
-  applyAction, decideOnTime, newGame, other, score, snapshot, startTurn, visibleSet,
+  applyAction, decideOnTime, newGame, other, score, scoreBreakdown, snapshot, startTurn, visibleSet,
   type Action, type GameEvent, type GameState,
 } from "../sim.ts";
 import { buildView, renderObservation } from "../observe.ts";
@@ -39,6 +39,8 @@ export const FIELDS = {
 
 export const LIMITS = [15, 25, 40] as const;
 export type Field = keyof typeof FIELDS;
+export const FIELD_IDS = Object.keys(FIELDS) as Field[];
+export const isField = (key:unknown):key is Field => typeof key==="string" && Object.hasOwn(FIELDS,key);
 export interface Options { field: Field; rounds: number }
 export interface Turn { actions: Action[]; ordered: boolean }
 export interface Battle {
@@ -55,9 +57,9 @@ export interface Position {
 }
 
 export function parseOptions(input: unknown): Options | null {
-  if (!object(input) || typeof input.field !== "string" || !Object.hasOwn(FIELDS, input.field) ||
+  if (!object(input) || !isField(input.field) ||
       !LIMITS.some(n => n === input.rounds)) return null;
-  return { field: input.field as Field, rounds: input.rounds as number };
+  return { field: input.field, rounds: input.rounds as number };
 }
 
 export function object(x: unknown): x is Record<string, unknown> {
@@ -173,6 +175,24 @@ export function position(b: Battle, seat: PlayerId): Position {
   const common = { options, index: turns.length };
   if (!game.winner) return { ...common, game: fogged(game, seat) };
   return { ...common, game: structuredClone(game), history: turns, scores: { A: score(game, "A"), B: score(game, "B") } };
+}
+
+/** Use only committed turns. Their costs include troops and buildings lost
+ * in combat, even after the event log has been trimmed. */
+export function matchBreakdown(game: GameState, turns: readonly Turn[]) {
+  const spent = { A: 0, B: 0 };
+  for (const [index, turn] of turns.entries()) {
+    const p = activeSide(index);
+    for (const action of turn.actions) {
+      if (action.type === "train") spent[p] += RULES.units[action.unit_kind].cost;
+      if (action.type === "build_barracks") spent[p] += RULES.buildings.barracks.cost;
+    }
+  }
+  const side = (p: PlayerId) => {
+    const points = scoreBreakdown(game, p);
+    return { ...points, gathered: points.ore + spent[p] - RULES.startOre };
+  };
+  return { A: side("A"), B: side("B") };
 }
 
 /** A completed match is small enough to keep locally as moves. Expand only

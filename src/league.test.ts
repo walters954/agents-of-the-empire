@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activeSide, advance, begin } from "./arena/match.ts";
-import { newToken } from "./arena/protocol.ts";
-import { HOSTED_MODEL, ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
+import { newToken, ROOM_LIFETIME } from "./arena/protocol.ts";
+import { HOSTED_MODEL, ROUNDS, SHORT_ROUNDS, ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
 import { createLeague } from "./server/league.ts";
 import { surveyPath, type Report } from "./server/feedback.ts";
 import { LocalStore } from "./server/store.ts";
-import { hash } from "./server/rooms.ts";
+import { hash, roomRequest } from "./server/rooms.ts";
 import { propose } from "./arena/commander.ts";
 import { CpuCommander } from "./cpu.ts";
 import { score } from "./sim.ts";
@@ -40,9 +40,9 @@ function league(provider?:typeof fetch) {
     const a = await call(key,{...agent,...fields});
     return {key,id:a.enlisted!,handle};
   }
-  async function pair() {
-    const a = await enlist("azure",{},true);
-    const b = await enlist("ember",{},true);
+  async function pair(model="local") {
+    const a = await enlist("azure",{model},true);
+    const b = await enlist("ember",{model},true);
     await Promise.all([a,b].map(p => call(p.key,{op:"enter",commander:p.id,mode:"ranked"})));
     const match = (await call(a.key,{op:"me"})).active!;
     return { id:match.id, ...(match.agents.A.handle === "azure" ? {A:a,B:b} : {B:a,A:b}) };
@@ -50,6 +50,43 @@ function league(provider?:typeof fetch) {
   const board = () => call<Leaderboard>("");
   return { call,enlist,pair,board,store,tick:(ms:number)=>{now+=ms;} };
 }
+test("leaderboard counts only recent private turns and never lists the room or its seats",async()=>{
+  // Development serves rooms and league data from separate stores.
+  const store=new LocalStore(), rooms=new LocalStore();
+  const board=async(now=Date.now()):Promise<Leaderboard>=>{
+    const api=createLeague(store,undefined,()=>now,undefined,rooms);
+    const response=await api(new Request(url),"test");
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const empty=await board();
+  assert.equal(empty.privateActive,0);
+  const a="Bearer "+newToken(),b="Bearer "+newToken();
+  const opened=await roomRequest(rooms,{op:"create",options:{field:"valley",rounds:15},
+    player:{name:"Private Rook",control:"Manual"}},a);
+  assert.ok(opened);
+  const {code}=opened;
+  assert.deepEqual(await board(),empty);
+  const joined=await roomRequest(rooms,{op:"join",code,player:{name:"Private Hawk",control:"Manual"}},b);
+  assert.ok(joined);
+  assert.deepEqual(await board(),empty);
+  const turn=await roomRequest(rooms,{op:"turn",code,version:joined.version,turn:skip},a);
+  assert.ok(turn);
+  const updated=turn.expires-ROOM_LIFETIME;
+  const live={...empty,privateActive:1};
+  assert.deepEqual(await board(updated),live);
+  assert.deepEqual(await board(updated+LIVE_WINDOW-1),live);
+  assert.equal(await roomRequest(rooms,{op:"state",code,version:turn.version},b),null);
+  assert.deepEqual(await board(updated+LIVE_WINDOW),empty);
+  const finished=await roomRequest(rooms,{op:"resign",code,version:turn.version},b);
+  assert.ok(finished);
+  assert.deepEqual(await board(),empty);
+  const offer=await roomRequest(rooms,{op:"rematch",code,version:finished.version},a);
+  assert.ok(offer);
+  await roomRequest(rooms,{op:"rematch",code,version:offer.version},b);
+  assert.deepEqual(await board(),empty);
+});
+
 test("signup, immutable strategy versions, explicit publication and owner-only removal",async()=>{
   const {call,store,enlist} = league();
   const {key,id} = await enlist("AzURe",{prompt:privatePrompt});
@@ -153,7 +190,7 @@ test("an uninterrupted draw updates each ranking and stale games can never score
   const {call,pair,board}=league();
   const {id,A,B}=await pair();
   let last:Duel|undefined;
-  for(let index=0;index<30;index++){
+  for(let index=0;index<2*ROUNDS;index++){
     const p=activeSide(index)==="A"?A:B;
     last=await call<Duel>(p.key,{op:"play",id,index,turn:skip});
   }
@@ -207,10 +244,25 @@ test("a named invitation survives an offline weekend alongside another commander
   assert.equal((await call(A.key,{op:"enter",mode:"ranked",commander:extra.enlisted})).active?.id,joined.active.id);
 });
 
+test("ranked battles use 40 rounds unless a hosted commander participates",async()=>{
+  for(const hostedOpens of [true,false]){
+    const {enlist,call,board}=league(async()=>{throw new Error("No live model calls");});
+    const hosted=await enlist("hosted",{runner:"minimax",model:HOSTED_MODEL});
+    const local=await enlist("visitor",{},true);
+    const [first,last]=hostedOpens?[hosted,local]:[local,hosted];
+    const entry=await call(first.key,{op:"enter",mode:"ranked",commander:first.id,against:last.handle,map:"pass"});
+    const accepted=await call(last.key,{op:"enter",mode:"ranked",commander:last.id,against:first.handle,invitationId:entry.waiting!.id});
+    assert.deepEqual(accepted.active!.options,{field:"pass",rounds:15});
+    assert.equal((await board()).live[0].options.rounds,SHORT_ROUNDS);
+  }
+});
+
 test("a full practice fight can be replayed and never affects open play ratings",async()=>{
   const {call,enlist,board}=league();
-  const p=await enlist("challenger",{},true);
-  const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
+  const p=await enlist("challenger",{model:"practice-only",harness:"opencode"},true);
+  const practice=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!;
+  assert.deepEqual(practice.options,{field:"valley",rounds:15});
+  const id=practice.id;
   const cpu=new CpuCommander({name:"Medium",backend:"cpu",level:"medium",prompt:""});
   let state=await call<Duel>(p.key,{op:"duel",id});
   while(!state.game.winner){
@@ -223,9 +275,42 @@ test("a full practice fight can be replayed and never affects open play ratings"
   assert.equal(b.game.winner,saved.winner);
   assert.equal(score(b.game,"A"),saved.scores?.A);
   assert.equal(score(b.game,"B"),saved.scores?.B);
-  assert.equal(games((await call(p.key,{op:"me"})).owner.practice),1);
-  assert.equal((await board()).players.length,0);
-  assert.equal((await board()).commanders.length,0);
+  const {owner,commanders}=await call(p.key,{op:"me"});
+  assert.equal(games(owner.practice),1);
+  assert.equal(owner.rating,1000);
+  assert.equal(commanders[0].rating,1000);
+  const top=await board();
+  assert.deepEqual([top.players,top.commanders,top.models],[[],[],[]]);
+  assert.deepEqual(top.practice,{
+    players:[owner],commanders,
+    models:[{model:"practice-only",harnesses:["opencode"],hosted:false,players:1,commanders:1,
+      ...owner.practice,points:3*owner.practice.wins+owner.practice.draws}],
+  });
+});
+
+test("a counted practice loss appears without changing any ranked score or model result",async()=>{
+  const {call,pair,board}=league();
+  const {id,A,B}=await pair("shared-model");
+  await call(A.key,{op:"play",id,index:0,turn:skip});
+  await call(B.key,{op:"play",id,index:1,turn:skip});
+  await call(B.key,{op:"concede",id,index:2});
+  const before=await board();
+  assert.deepEqual(before.practice,{players:[],commanders:[],models:[]});
+  const enter=async()=> (await call(A.key,{op:"enter",mode:"practice",commander:A.id})).active!.id;
+  await call(A.key,{op:"concede",id:await enter(),index:0});
+  assert.deepEqual((await board()).practice,before.practice);
+  const practiceId=await enter();
+  const played=await call<Duel>(A.key,{op:"play",id:practiceId,index:0,turn:skip});
+  await call(A.key,{op:"concede",id:practiceId,index:played.index});
+  const after=await board();
+  const loss={wins:0,losses:1,draws:0};
+  assert.deepEqual(after.players,[{...before.players[0],practice:loss},before.players[1]]);
+  assert.deepEqual(after.commanders,[{...before.commanders[0],practice:loss},before.commanders[1]]);
+  assert.deepEqual(after.models,before.models);
+  assert.deepEqual(after.practice,{
+    players:[after.players[0]],commanders:[after.commanders[0]],
+    models:[{model:"shared-model",harnesses:[],hosted:false,players:1,commanders:1,...loss,points:0}],
+  });
 });
 
 test("Site-funded battles enforce the registered strategy, disallow client moves and never persist provider data",async()=>{

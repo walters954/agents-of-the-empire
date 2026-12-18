@@ -5,7 +5,7 @@ import { testDatabase } from "../../test/database-guard.ts";
 import {
   HOSTED_MODEL, LIVE_WINDOW, REPLAY_LIFETIME, type Commander, type Identity, type MatchSummary,
 } from "../arena/league.ts";
-import { ApiError } from "../arena/protocol.ts";
+import { ApiError, ROOM_LIFETIME } from "../arena/protocol.ts";
 import { pgDirectory, pgStandings } from "./pg-public.ts";
 import { insertMatch, saveMember, saveTicket, selectRegistry } from "./pg-registry.ts";
 import { directory, standings, type Member } from "./rankings.ts";
@@ -15,12 +15,12 @@ const url = testDatabase();
 const now = 2_000_000_000_000;
 const id = (n:number) => hash("public-fixture-"+n).slice(0,20);
 const secret = "private-canary";
-const practice = {wins:5, losses:2, draws:0};
+const noGames = {wins:0, losses:0, draws:0};
 const labels = ["practice-only","AGENT","unknown","Unspecified","OTHER","compatible",HOSTED_MODEL,HOSTED_MODEL,
   "model_z","model-z","model:z","model.z","model/z","Model0","modelA","LoCaL"];
 const harnesses = ["zebra","opencode","a","b","c","d","e","f","g","opencode"];
 
-function member(handle:string, i:number):Member {
+function member(handle:string, i:number, practice={wins:5,losses:i%3,draws:i%4}):Member {
   const record = i === 0 ? {wins:0,losses:0,draws:0} : {wins:3,losses:i<15?0:i%3,draws:1};
   const owner = {...record, handle, rating:i===0 ? 3000 : 2000 + i%7, practice};
   const commander:Commander = {...owner, name:"Falcon", id:id(i), published:false, revision:1,
@@ -28,6 +28,24 @@ function member(handle:string, i:number):Member {
     model:labels[i] || "model"+i, ...(i===6 && {harness:"arena"})};
   return {owner, agentHash:hash("key-"+handle), entries:[{data:commander,fingerprint:hash(secret)}]};
 }
+
+test("practice orders players, commanders and models by wins, win rate, draws and original order",()=>{
+  const records = [
+    ["draws",0,0,10], ["perfect",1,0,0], ["victor",2,8,0], ["zulu",1,1,0],
+    ["tiebreak",1,0,1], ["alpha",1,1,0], ["unplayed",0,0,0], ["loss",0,1,0],
+  ] as const;
+  const members=records.map(([handle,wins,losses,draws],i)=>{
+    const m=member(handle,i+16,{wins,losses,draws});
+    m.entries[0].data.model=handle;
+    return m;
+  });
+  const {practice}=standings({members,active:[],recent:[]},now);
+  const order=["victor","perfect","tiebreak","zulu","alpha","draws","loss"];
+  assert.deepEqual(practice.players.map(p=>p.handle),order);
+  assert.deepEqual(practice.commanders.map(c=>c.handle),order);
+  assert.deepEqual(practice.models.map(m=>m.model),order);
+  assert.equal(practice.models.find(m=>m.model==="draws")?.points,10);
+});
 
 test("Postgres public views match league rules and exclude private fields", {
   skip:url ? false : "Set EMPIRE_TEST_DATABASE_URL to a migrated disposable local database.",
@@ -43,11 +61,13 @@ test("Postgres public views match league rules and exclude private fields", {
   const existing = await db.query<{handle:string}>("SELECT handle FROM empire.players ORDER BY ordinal");
   const expected = await selectRegistry(db,{handles:existing.rows.map(r=>r.handle),account:true});
   const people = ["parity","parity_a","parity-a","parityxa","someparity","parity0",
-    ...Array.from({length:122},(_,i)=>"parity"+(i+100))].map(member);
+    ...Array.from({length:122},(_,i)=>"parity"+(i+100))].map((handle,i)=>
+      member(handle,i,i===14?noGames:i>=70?{wins:0,losses:1,draws:0}:undefined));
   for (const [i,harness] of harnesses.entries()) {
     const m = people[i%2+1];
     const data:Commander = {...m.entries[0].data, id:id(200+i), name:"Scout", revision:i+2,
-      runner:"agent", model:i%2?"DEEPSEEK":"DeepSeek", harness};
+      runner:"agent", model:i===0?"DeepSeek":i%2?"DEEPSEEK":"deepseek", harness,
+      practice:i===0?noGames:{wins:1,losses:2,draws:3}};
     m.entries.push({data,fingerprint:hash(secret)});
   }
   for (const [i,m] of people.entries()) {
@@ -105,9 +125,26 @@ test("Postgres public views match league rules and exclude private fields", {
     expected.active.sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id));
   }
   await saveGames([...active,...finished]);
+  await t.test("practice boards include unranked and winless entries, with separate public model totals",async()=>{
+    const board=await pgStandings(db,now);
+    const {players,commanders,models}=board.practice;
+    assert.deepEqual(board.practice,standings(expected,now).practice);
+    assert.deepEqual([players.length,commanders.length,models.length],[100,100,100]);
+    assert.ok(players.some(p=>p.handle==="parity") && commanders.some(c=>c.id===id(0)));
+    assert.ok(models.some(m=>m.model==="practice-only"));
+    assert.ok(!board.models.some(m=>m.model==="practice-only"));
+    assert.ok(players.some(p=>!p.practice.wins) && commanders.some(c=>!c.practice.wins) && models.some(m=>!m.wins));
+    assert.ok(!models.some(m=>["modelA","AGENT","unknown","Unspecified","OTHER","compatible","LoCaL"].includes(m.model)));
+    assert.deepEqual(models.filter(m=>m.model===HOSTED_MODEL).map(m=>m.hosted).sort(),[false,true]);
+    assert.deepEqual(models.find(m=>m.model==="deepseek"),{
+      model:"deepseek",hosted:false,players:2,commanders:9,harnesses:["a","b","c","d","e","f"],
+      wins:9,losses:18,draws:27,points:54,
+    });
+    assert.doesNotMatch(JSON.stringify(board.practice),/private-canary|tokenHash|passkey|fingerprint|prompt/);
+  });
   await t.test("ranked records, model groups, ticket counts and exact time windows match", async () => {
     const board = await pgStandings(db,now);
-    assert.deepEqual(board,standings(expected,now));
+    assert.deepEqual(board,{...standings(expected,now),privateActive:0});
     assert.doesNotMatch(JSON.stringify(board),/private-canary|tokenHash|passkey|fingerprint|prompt|privateState/);
     assert.equal(board.models.filter(m=>m.model===HOSTED_MODEL).length,2);
     const deep = board.models.find(m=>m.model==="DeepSeek")!;
@@ -120,7 +157,7 @@ test("Postgres public views match league rules and exclude private fields", {
     assert.equal(board.waiting,1);
     const later = await pgStandings(db,now+1);
     assert.equal(later.waiting,0);
-    assert.deepEqual(later,standings(expected,now+1));
+    assert.deepEqual(later,{...standings(expected,now+1),privateActive:0});
   });
   await t.test("active, paused and recent results are independently ordered and bounded", async () => {
     await saveGames([
@@ -130,6 +167,26 @@ test("Postgres public views match league rules and exclude private fields", {
     ]);
     const board = await pgStandings(db,now);
     assert.deepEqual([board.live.length,board.paused.length,board.recent.length],[100,100,40]);
-    assert.deepEqual(board,standings(expected,now));
+    assert.deepEqual(board,{...standings(expected,now),privateActive:0});
+  });
+  await t.test("only recent unfinished two-seat rooms with moves contribute an anonymous count",async()=>{
+    const before=await pgStandings(db,now);
+    const player={name:secret,control:"Manual",digest:hash(secret)};
+    const players={A:player,B:{...player,digest:hash(secret+"2")}};
+    const battle={turns:[{ordered:false,actions:[]}],game:{winner:null}};
+    const active={players,battle};
+    const rooms=[
+      [now,active],[now-LIVE_WINDOW+1,active],[now-LIVE_WINDOW,active],
+      [now-LIVE_WINDOW-1,active],[now+1000,active],
+      [now,{players:{A:player,B:null},battle}],
+      [now,{players,battle:{...battle,turns:[]}}],
+      [now,{players,battle:{...battle,game:{winner:"A"}}}],
+      [now,{players,battle:{...battle,game:{winner:"draw"}}}],
+    ] as const;
+    for(const [i,[updated,state]] of rooms.entries())
+      await db.query("INSERT INTO empire.private_rooms (id,state,expires_at) VALUES ($1,$2,$3)",
+        [secret+i,state,updated+ROOM_LIFETIME]);
+    assert.deepEqual(await pgStandings(db,now),{...before,privateActive:2});
+    assert.equal((await pgStandings(db,now+1)).privateActive,1);
   });
 });

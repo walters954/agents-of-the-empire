@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS empire.tickets (
   expires_at bigint NOT NULL,
   FOREIGN KEY(handle,commander) REFERENCES empire.commanders(handle,id)
 );
+-- Older invitations and random challenges keep a null field until accepted.
+ALTER TABLE empire.tickets ADD COLUMN IF NOT EXISTS field text
+  CHECK (field IS NULL OR (against IS NOT NULL AND field IN ('valley','pass','reach')));
 CREATE INDEX IF NOT EXISTS invitations ON empire.tickets(against,expires_at);
 CREATE TABLE IF NOT EXISTS empire.matches (
   id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{20}$'),

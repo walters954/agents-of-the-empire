@@ -61,7 +61,7 @@ section+section{border-top:1px solid var(--line);margin-top:42px;padding-top:38p
 .row{font-size:16px;color:#b1c5e6;gap:12px}
 .row span{font-size:15px;flex:1 1 130px}
 .row strong,.row label{font-size:19px}
-.row input{flex:1 1 145px;max-width:260px}
+.row input,.row select{flex:1 1 145px;max-width:260px}
 .row:not(:first-child){margin-top:16px}
 .steps{list-style:none;counter-reset:step;display:grid;gap:14px;padding:0;margin:25px 0 25px 2px}
 .steps li{counter-increment:step;position:relative;padding-left:48px}
@@ -132,7 +132,7 @@ footer{margin-top:44px;border-top:1px solid var(--line);padding-top:22px;flex-wr
   .buttons a{font-size:15px;padding:9px 12px}
   .row strong,.row label{font-size:17px}
   .prompt,.fingerprinter{padding:16px}
-  .rival input{max-width:none}
+  .rival input,.rival select{max-width:none}
   button{font-size:15px;padding:8px 11px}
   th,td{font-size:14px;padding:10px 6px;overflow-wrap:normal}
   table th:last-child,td:last-child{min-width:75px}
@@ -156,3 +156,13 @@ footer{margin-top:44px;border-top:1px solid var(--line);padding-top:22px;flex-wr
   th,td{font-size:13px;padding:9px 4px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.practice-picks { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0; }
+.practice-picks .prompt { margin:0; }
+.practice-picks .prompt strong { font:400 32px/1 var(--title);color:var(--gold); }
+.practice-picks .prompt p { font-size:16px;margin:12px 0 0; }
+.practice-picks .prompt:nth-child(2) strong { color:var(--mint); }
+@media(max-width:680px){.practice-picks{grid-template-columns:1fr}}
+.practice-picks summary { color:var(--gold);font-size:14px;cursor:pointer;margin-top:12px; }
+.practice-picks details p { overflow-wrap:anywhere;user-select:text; }
+.practice-picks .row { flex-wrap:wrap;gap:8px; }

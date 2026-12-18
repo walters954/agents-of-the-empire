@@ -1,4 +1,4 @@
-import { activeSide, advance, begin, FIELDS } from "../../src/arena/match.ts";
+import { activeSide, advance, begin, FIELDS, matchBreakdown } from "../../src/arena/match.ts";
 import { BATTLE_ID, LIVE_WINDOW, fullname, matchTitle, type MatchInfo, type Spectacle } from "../../src/arena/league.ts";
 import { score, type GameState } from "../../src/sim.ts";
 import { Board } from "./board.ts";
@@ -7,7 +7,7 @@ import { copy, exhibitions, message, read } from "./league.ts";
 import { identity, nav, subtitle } from "./hub.ts";
 import { portrait } from "./lobby.ts";
 import { icon } from "./icons.ts";
-import { $, esc, prefs, stage, toast } from "./ui.ts";
+import { $, dialog, esc, prefs, stage, toast } from "./ui.ts";
 
 export const fieldMarkup = `<div class="map-frame"><div class="map-wrap"><canvas id="field" aria-hidden="true"></canvas>
   <div id="tiles" role="group" aria-label="Battlefield. Use the arrow keys to inspect tiles."></div><span id="tile-tip" hidden></span></div>
@@ -22,7 +22,7 @@ export function inspect(game:GameState, i:number) {
 }
 export function duelHeader(m:MatchInfo) {
   return `<div class="duel-players">${(["A","B"] as const).map(p=>`<div class="duel-side ${p}">
-    ${portrait(p)}<div>${identity(m.agents[p])}<span id="points-${p}" class="points"></span></div></div>`).join(`<div class="clash">${icon("swords",27)}<strong>VS</strong></div>`)}</div>`;
+    ${portrait(p)}<div>${identity(m.agents[p])}${m.agents[p].handle && m.agents[p].model!=="local"?`<small class="duel-label" title="${esc(m.agents[p].model)}">${esc(m.agents[p].model)}</small>`:""}<span id="points-${p}" class="points"></span></div></div>`).join(`<div class="clash">${icon("swords",27)}<strong>VS</strong></div>`)}</div>`;
 }
 export function totals(game:GameState, side?:"A"|"B") {
   for(const p of ["A","B"] as const) {
@@ -33,6 +33,19 @@ export function totals(game:GameState, side?:"A"|"B") {
 export function eventList(game:GameState) {
   return game.events.slice(-5).reverse().map(e=>`<li class="${e.player}"><b>${e.player}</b>${esc(e.text)}</li>`).join("") ||
     "<li>The armies are in position.</li>";
+}
+
+function showBreakdown(m:Spectacle,game:GameState) {
+  const {A,B}=matchBreakdown(game,m.turns);
+  const heading=(p:"A"|"B")=>`<th scope="col" class="${p}" title="${esc(fullname(m.agents[p]))}"
+    aria-label="Side ${p}, ${esc(fullname(m.agents[p]))}">${portrait(p)}Side ${p}</th>`;
+  const row=(label:string,key:keyof typeof A)=>`<tr><td>${A[key]}</td><th scope="row">${label}</th><td>${B[key]}</td></tr>`;
+  dialog("Score breakdown",`<table aria-label="Final score and ore gathered">
+    <thead><tr>${heading("A")}<th scope="col">Points</th>${heading("B")}</tr></thead>
+    <tbody>${row("HQ health × 2","keep")}${row("Surviving units","units")}
+      ${row("Barracks","barracks")}${row("Unspent ore","ore")}</tbody>
+    <tfoot>${row("Final score","total")}${row("Ore gathered","gathered")}</tfoot>
+    </table><p class="fine">Surviving units and barracks are worth their ore cost. Only unspent ore adds points directly.</p>`,"score-report");
 }
 
 export function watch(id:string) {
@@ -66,10 +79,13 @@ export function watch(id:string) {
         <div class="between"><span class="kicker" id="feed-status"></span><button class="text-link" id="jump-live">Go live</button></div>
         <h1>${FIELDS[m.options.field].name}</h1>
         ${duelHeader(m)}
-        <div class="result-strip" id="outcome" role="status"></div>
+        <div class="result-strip"><div id="outcome" role="status"></div>
+          <button class="text-link" id="score-breakdown" aria-haspopup="dialog" hidden>Score breakdown ${icon("right",11)}</button>
+        </div>
         <div class="commentary"><h3>Battle log</h3><ul id="battle-events"></ul></div>
         <div class="booth-actions"><a class="btn gold" href="#arena">${icon("swords")} Enter arena</a><a href="#battles" class="text-link">All battles</a></div>
-        <p class="fine" id="feed-note"></p>
+        <div class="feed-foot"><p class="fine" id="feed-note"></p>
+        ${!m.ranked && !m.id.includes("-")?`<a class="text-link" href="#rankings&mode=practice&view=models">Models vs Hard ${icon("right",11)}</a>`:""}</div>
       </section>
     </div>`;
     field=new Board(m.options.field,i=>inspect(frames[frame],i));
@@ -82,6 +98,9 @@ export function watch(id:string) {
       playing=!playing;draw();
     };
     $("#jump-live").onclick=()=>{playing=true;frame=frames.length-1;draw();};
+    $("#score-breakdown").onclick=()=>{
+      if(current?.winner && frame===frames.length-1)showBreakdown(current,frames[frame]);
+    };
     let speed=1;
     $("#speed").onclick=()=>{
       speed=speed===1?2:speed===2?4:speed===4?.5:1;
@@ -116,14 +135,15 @@ export function watch(id:string) {
     const scrub=$<HTMLInputElement>("#scrub");
     scrub.max=String(frames.length-1); scrub.value=String(frame);
     scrub.setAttribute("aria-valuetext",`Round ${round} of ${m.options.rounds}`);
-    $("#playing-round").textContent="Round "+round;
+    $("#playing-round").textContent=`Round ${round}/${m.options.rounds}`;
     $("#playing-turn").textContent=`${frame} / ${frames.length-1}`;
     $("#playing-turn").title="Completed turns";
     $<HTMLButtonElement>("#previous").disabled=!frame;
     $<HTMLButtonElement>("#next").disabled=latest;
     $("#playback").innerHTML=playing?icon("pause")+" Pause":ended?icon("restart")+" Replay":icon("play")+" Play";
     $("#jump-live").hidden=!!m.winner || (playing&&latest);
-    $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":"Unranked"}`:
+    $("#score-breakdown").hidden=!ended;
+    $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":m.id.includes("-")?"Unranked":"Practice"}`:
       Date.now()-m.updated>=LIVE_WINDOW ? `Between turns · Round ${m.round}` :
       `<span class="signal"></span> Live · Round ${m.round}`;
     $("#feed-note").textContent=m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
@@ -131,7 +151,7 @@ export function watch(id:string) {
     const p=frame?activeSide(frame-1):"A";
     const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
       (!m.winner && latest ? "Waiting for the next round" : frame ? fullname(m.agents[p])+" moved" : "Armies ready");
-    const reason=!ended ? subtitle(m) : m.reason?.startsWith("turn limit") ? "Final score" : m.reason;
+    const reason=!ended ? subtitle(m) : m.reason?.startsWith("turn limit") ? `Final score after ${m.options.rounds} rounds` : m.reason;
     $("#outcome").innerHTML=`<h3>${esc(label)}</h3><p class="fine">${esc(reason||"")}${ended&&m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}</p>`;
     $("#battle-events").innerHTML=eventList(game);
     if(playing&&!latest&&!document.hidden)timer=window.setTimeout(()=>{frame++;draw(true);},pace);
@@ -154,7 +174,7 @@ export function watch(id:string) {
           <span class="kicker">${esc(subtitle(data))} · ${esc(new Date(data.updated).toLocaleDateString())}</span>
           <h1>${esc(label)}</h1>${duelHeader(data)}
           <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. This score is saved in the players’ recent results.</p>
-          <div class="actions"><a class="btn gold small" href="#battles">Find a battle</a><a class="text-link" href="#rankings">Leaderboard</a></div></section>`;
+          <div class="actions"><a class="btn gold small" href="#battles">Find a battle</a><a class="text-link" href="#rankings&mode=${data.ranked?"ranked":"practice"}">Leaderboard</a></div></section>`;
         for(const p of ["A","B"] as const)$("#points-"+p).textContent=String(data.scores?.[p])+" pts";
         return;
       }

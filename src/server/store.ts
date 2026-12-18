@@ -1,5 +1,6 @@
 import type { PgInsights } from "./pg-insights.ts";
 import type { PgStore } from "./postgres.ts";
+import { activeRoom } from "./rooms.ts";
 import { randomUUID } from "node:crypto";
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 
@@ -8,6 +9,7 @@ export interface Store {
   /** Postgres uses indexed lookups and a single match+rating transaction. */
   insights?:PgInsights;
   league?:Pick<PgStore,"readRegistry"|"changeRegistry"|"directory"|"standings"|"commitBattle">;
+  privateActive?(now:number):number;
   read<T>(key: string, forUpdate?: boolean): Promise<Entry<T> | null>;
   /** No etag means create-only. A mismatched version must never overwrite a turn. */
   save(key: string, value: unknown, etag?: string, lifetime?: "day" | "permanent"): Promise<boolean>;
@@ -17,6 +19,11 @@ export interface Store {
 // global as the source of truth on a serverless host.
 export class LocalStore implements Store {
   private data = new Map<string, Entry<unknown> & { expires: number }>();
+  privateActive(now:number) {
+    let count=0;
+    for (const [path,entry] of this.data) if (activeRoom(path,entry.value,now)) count++;
+    return count;
+  }
   async read<T>(key: string) {
     const hit = this.data.get(key);
     if (!hit || hit.expires < Date.now()) return null;

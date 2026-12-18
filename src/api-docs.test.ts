@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { PHASES, TOPICS } from "./arena/insights.ts";
+import { FIELD_IDS } from "./arena/match.ts";
+import { PHASES, SERVICES, TOPICS } from "./arena/insights.ts";
 import { SITE } from "./arena/league.ts";
 import { newToken } from "./arena/protocol.ts";
 import { agentGuide } from "./server/agents.ts";
@@ -32,6 +33,12 @@ test("discovery, agent guide and API schema agree on operations and examples",()
   }
   for(const [,name] of JSON.stringify(spec).matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g))
     assert.ok(Object.hasOwn(schemas,name),"Unresolved schema "+name);
+  assert.deepEqual(schemas.Battlefield.enum,FIELD_IDS);
+  assert.deepEqual(schemas.ChallengeMap.enum,["random",...FIELD_IDS]);
+  assert.equal(schemas.Start.properties.map.$ref,schemas.Challenge.properties.map.$ref);
+  assert.deepEqual(schemas.Start.dependentRequired.map,["against"]);
+  assert.equal(schemas.Accept.properties.map,undefined);
+  assert.deepEqual(schemas.Call.properties.service.enum,SERVICES);
   assert.deepEqual(schemas.Phase.enum,Object.keys(PHASES));
   assert.deepEqual(schemas.Topic.enum,Object.keys(TOPICS));
   assert.deepEqual(Object.keys(schemas.Register.properties).sort(),

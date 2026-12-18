@@ -76,9 +76,13 @@ export function renderMap(s: GameState, p: PlayerId, all = false): string {
 const fmt = (o: { id: string; x: number; y: number; hp?: number; kind?: string; acted?: boolean }) =>
   `${o.id} ${o.kind ?? ""} at (${o.x},${o.y})${o.hp !== undefined ? ` hp ${o.hp}` : ""}`.replace("  ", " ");
 
-export function renderObservation(s: GameState, v: View, maxTurns: number = RULES.maxTurns): string {
+export function renderObservation(s: GameState, v: View, maxTurns: number = RULES.maxTurns, source:"runner"|"agent"="runner"): string {
   const lines: string[] = [];
   lines.push(`TURN ${v.turn} of ${maxTurns}. You are player ${v.player}. Ore: ${v.ore}. Command points: ${v.cp}/${RULES.cpMax}.`);
+  if(source==="agent"){
+    const first=v.turn%2===1?"A":"B";
+    lines.push(`Round ${v.turn} initiative: ${first} then ${other(first)}. Each unit acts once. Command points are for owner orders only.`);
+  }
   lines.push("");
   lines.push("MAP (x across, y down). Uppercase = yours, lowercase = enemy.");
   lines.push("H hq, K barracks, W worker, S soldier, * ore, # wall, . visible, : fog (enemies may hide there)");
@@ -94,10 +98,10 @@ export function renderObservation(s: GameState, v: View, maxTurns: number = RULE
   lines.push("ORE NODES:");
   for (const o of v.oreNodes) lines.push(`- ${o.id} at (${o.x},${o.y}) amount ${o.amount}`);
   lines.push("");
-  lines.push("SINCE YOUR LAST TURN:");
+  lines.push(source==="agent"?"RECENT VISIBLE EVENTS:":"SINCE YOUR LAST TURN:");
   lines.push(v.newEvents.length ? v.newEvents.map((e) => "- " + e).join("\n") : "- nothing you could see");
   lines.push("");
-  lines.push("YOUR PLAN FROM LAST TURN: " + (v.plan || "(none yet)"));
+  if(source==="runner")lines.push("YOUR PLAN FROM LAST TURN: " + (v.plan || "(none yet)"));
   if (v.orders.length) {
     lines.push("");
     lines.push("ORDERS FROM YOUR HUMAN PLAYER (they spent command points on these; follow them unless they are impossible):");

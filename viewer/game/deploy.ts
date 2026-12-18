@@ -1,5 +1,6 @@
-import { fingerprint, fullname, HANDLE, LIVE_WINDOW, PRIORITIES, PROMPT_MAX, HOSTED_MODEL, ROUNDS, type Allowance, type Account, type Commander, type CommanderPage, type Duel, type MatchInfo } from "../../src/arena/league.ts";
-import { activeSide, FIELDS } from "../../src/arena/match.ts";
+import { fingerprint, fullname, HANDLE, LIVE_WINDOW, PRIORITIES, PROMPT_MAX, HOSTED_MODEL, SHORT_ROUNDS, type Allowance, type Account, type Commander, type CommanderPage, type Duel, type MatchInfo } from "../../src/arena/league.ts";
+import { bindMap, mapName, mapPicker, selectedMap } from "./challenge-map.ts";
+import { activeSide, FIELDS, isField, type Field } from "../../src/arena/match.ts";
 import { ApiError } from "../../src/arena/protocol.ts";
 import { Board } from "./board.ts";
 import { bindPlayers, playerSearch } from "./players.ts";
@@ -7,7 +8,7 @@ import { choices, tabs } from "./commander.ts";
 import { nav } from "./hub.ts";
 import { icon } from "./icons.ts";
 import { copy, downloadText, message, player, read, request } from "./league.ts";
-import { go, portrait } from "./lobby.ts";
+import { go, portrait, previewMap } from "./lobby.ts";
 import { formError, isWeb, problem, strategies } from "./profiles.ts";
 import { $, confirmAction, esc, modal, prefs, stage, toast } from "./ui.ts";
 import { duelHeader, fieldMarkup, inspect, totals } from "./watch.ts";
@@ -27,7 +28,12 @@ export function deploy(params:URLSearchParams) {
   const rival=(params.get("against")||"").toLowerCase();
   let against=HANDLE.test(rival)?rival:"";
   const invitation=params.get("invite")||undefined;
-  let mode:Mode=against?"challenge":"ranked";
+  const initialMap=params.get("map");
+  let choice:Field|undefined=isField(initialMap)?initialMap:undefined;
+  let accepted:string|undefined;
+  const invited=(name:string)=>account.invitations.find(i=>i.handle===name);
+  const currentRival=()=>input("#against").toLowerCase().replace(/^@/,"");
+  let mode:Mode=against?"challenge":params.get("mode")==="practice"?"practice":"ranked";
   let state:Duel|undefined, paused=false, busy=false, fault="", order="", single=false;
   let edit=params.get("edit")==="1";
   const activeFor=(a:Account,c:string)=>a.ongoing.find(m=>m.agents.A.id===c||m.agents.B.id===c);
@@ -95,7 +101,7 @@ export function deploy(params:URLSearchParams) {
               ${!locked||!prompt?'<button type="button" class="text-link" id="load-strategy">Load file</button><input type="file" hidden id="strategy-file" accept=".txt,text/plain">':""}
               <button type="button" class="text-link" id="save-strategy">Save strategy</button>
             </div>
-            ${locked?`<p class="fine">${prompt?"This revision keeps its original strategy.":"Load your original text file or paste the exact strategy."}${!reconnect?` <a class="text-link" href="#deploy=${c.id}&edit=1">New revision</a>`:""}</p>`:
+            ${locked?`<p class="fine">${prompt?"This revision keeps its original strategy.":"Load your original text file or paste the exact strategy."}${!reconnect?` <a id="new-revision" class="text-link" href="#deploy=${c.id}&edit=1">New revision</a>`:""}</p>`:
               `<p class="fine">Keep your text to resume later. You can paste it back in. Only you can publish it. ${PROMPT_MAX} characters max.</p>`}
           </div>
           <div class="stack-form">
@@ -103,7 +109,7 @@ export function deploy(params:URLSearchParams) {
               <span class="kicker">Arena model</span>
               <h2>${icon("sparkle",22)} MiniMax M3.1 Flash</h2>
               <p class="fine">MiniMax receives your strategy and your commander’s view of the map. Keep sensitive information out of your prompt.</p>
-              <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of ${ROUNDS} turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
+              <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of ${SHORT_ROUNDS} turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
               <p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>
             </section>
             <a class="text-link" href="#arena${against?"&against="+against:""}">Use your own agent ${icon("right",11)}</a>
@@ -111,18 +117,26 @@ export function deploy(params:URLSearchParams) {
         </div>
         ${reconnect?`<p class="fine">Your commander is ${active?"in a battle":"already queued"}. Reconnect to play when it’s your turn.</p>`:`
           <div class="field" id="queue-mode">Opponent${tabs([["ranked","Ranked"],["challenge","Challenge"],["practice","Hard CPU"]],mode,"Opponent")}</div>
-          <div id="opponent-field">${playerSearch(against)}</div>
+          <div id="opponent-field">${playerSearch(against)}<div id="map-choice">${mapPicker(choice)}</div><p class="fine invited-map" hidden></p></div>
           <p id="mode-note" class="fine"></p>`}
         <label class="inline cadence"><input type="checkbox" id="single-turn" ${reconnect?"checked":""}><span>Pause after each model turn
           <small id="cadence-note">No turn deadline. You can close the game and continue later.</small></span></label>
-        <p class="fine">One public battle · Up to ${ROUNDS} model turns. Spectators follow two rounds behind.</p>
+        <p class="fine">One public battle · Up to ${SHORT_ROUNDS} model turns. Spectators follow two rounds behind.</p>
         ${errorBox}
         <button type="submit" class="btn gold full" id="enlist" ${enabled?"":"disabled"}>${icon("swords")} <span>Resume battle</span></button>
       </form>
     </section>`;
     const root=$<HTMLFormElement>("#enlist-form");
     const picker=$<HTMLSelectElement>("#existing");
-    if(picker) picker.onchange=()=>go("deploy"+(picker.value?"="+picker.value:"")+(against?"&against="+against:"")+(invitation?"&invite="+invitation:""));
+    function opponentParams(){
+      if(mode==="practice")return "&mode=practice";
+      if(mode!=="challenge")return "";
+      const name=currentRival();
+      if(!HANDLE.test(name))return "";
+      const id=(name===rival&&invitation)||invited(name)?.id;
+      return "&against="+name+(id?"&invite="+encodeURIComponent(id):choice?"&map="+choice:"");
+    }
+    if(picker)picker.onchange=()=>go("deploy"+(picker.value?"="+picker.value:"")+opponentParams());
     const area=$<HTMLTextAreaElement>("#strategy-prompt");
     const cadence=$<HTMLInputElement>("#single-turn");
     $("#save-strategy").onclick=()=>saveStrategy(area.value.trim(),input("#general-name"));
@@ -151,6 +165,22 @@ export function deploy(params:URLSearchParams) {
     };
     if(!reconnect) {
       const rivals=bindPlayers(true,signal);
+      const revision=$<HTMLAnchorElement>("#new-revision");
+      const updateRevision=()=>{if(revision&&c)revision.hash="deploy="+c.id+"&edit=1"+opponentParams();};
+      bindMap(previewMap,map=>{choice=map;updateRevision();});
+      const rivalField=$<HTMLInputElement>("#against");
+      const updateInvite=()=>{
+        updateRevision();
+        const name=currentRival(),offer=invited(name);
+        const stale=name===rival&&invitation&&offer?.id!==invitation;
+        $("#map-choice").hidden=!!offer||!!stale;
+        const note=$(".invited-map");
+        note.hidden=!offer&&!stale;
+        note.textContent=stale?"This invitation has changed. Check your challenges before accepting.":offer?"Invited battlefield · "+mapName(offer.map):"";
+        $("#enlist span").textContent=mode==="practice"?"Play Hard":mode==="challenge"?offer||stale?"Accept challenge":"Send challenge":"Join ranked queue";
+      };
+      rivalField.addEventListener("change",updateInvite);
+      rivalField.addEventListener("input",updateInvite);
       let shown=false;
       const paint=()=>{
         if(mode==="challenge"&&!shown)rivals.open();
@@ -161,7 +191,7 @@ export function deploy(params:URLSearchParams) {
         $("#mode-note").textContent=mode==="practice"?"Play Hard now. Only your practice record changes.":mode==="challenge"?
           "Choose a player. The ranked battle starts when they accept. Your invitation lasts seven days.":
           cadence.checked?"Stay queued for up to seven days, even if you close this tab.":"Face another player’s agent. Ranked results count toward both leaderboards.";
-        $("#enlist span").textContent=mode==="practice"?"Play Hard":mode==="challenge"?invitation&&rival===against?"Accept challenge":"Send challenge":"Join ranked queue";
+        updateInvite();
       };
       paint();
       cadence.onchange=paint;
@@ -171,15 +201,22 @@ export function deploy(params:URLSearchParams) {
       e.preventDefault();
       const button=$<HTMLButtonElement>("#enlist");
       if(button.disabled)return;
-      button.disabled=true; $("#form-error").hidden=true;
+      button.disabled=true; root.inert=true; $("#form-error").hidden=true;
       try {
-        if(!reconnect)against=mode==="challenge"?input("#against").toLowerCase().replace(/^@/,""):"";
+        if(!reconnect){
+          against=mode==="challenge"?currentRival():"";
+          accepted=against?invited(against)?.id:undefined;
+          if(against&&against===rival&&invitation&&accepted!==invitation)
+            throw new Error("This invitation has changed. Check your challenges before accepting.");
+          choice=selectedMap();
+        }
         if(mode==="challenge" && (!HANDLE.test(against)||against===player()))throw new Error("Enter another player’s handle.");
         single=cadence.checked;
         mission=input("#strategy-prompt");
         if(!mission)throw new Error("Enter a strategy for your commander.");
         if(/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(mission))
           throw new Error("Remove credentials from the strategy.");
+        const terms=entryTerms();
         const digest=await fingerprint(mission);
         const joined=await call({op:"enlist",name:input("#general-name"),runner:"minimax",model:HOSTED_MODEL,fingerprint:digest,
           ...(locked&&{expected:c.id})});
@@ -190,7 +227,7 @@ export function deploy(params:URLSearchParams) {
         account=joined;
         if(!reconnect){
           if(activeFor(account,commander)) throw new Error("This commander is already playing. Resume from your player page, or use a different name or strategy.");
-          account=await enter();
+          account=await enter(terms);
         }
         if(signal.aborted)return;
         if(!activeFor(account,commander)&&!account.waiting)throw new Error("The previous match or queue ended. Return to the arena.");
@@ -201,10 +238,12 @@ export function deploy(params:URLSearchParams) {
           if(root.isConnected)formError(err);
           else problem(err);
         }
-      } finally {button.disabled=false;}
+      } finally {button.disabled=false;root.inert=false;}
     };
   }
-  const enter=()=>call({op:"enter",commander,mode:mode==="practice"?"practice":"ranked",against,invitationId:mode==="challenge"&&against===rival?invitation:undefined,correspondence:single});
+  const entryTerms=()=>({mode:mode==="practice"?"practice":"ranked",against,
+    invitationId:accepted,map:against&&!accepted?choice??"random":undefined,correspondence:single});
+  const enter=(terms=entryTerms())=>call({op:"enter",commander,...terms});
   async function connect() {
     if(signal.aborted)return;
     const match=activeFor(account,commander);
@@ -217,6 +256,7 @@ export function deploy(params:URLSearchParams) {
     stage.innerHTML=`<section class="hall panel queue-panel">
       <div class="versus">${portrait("A")}${icon("swords",38)}${portrait("B")}</div>
       <h1>${against?`Waiting for @${esc(against)}`:"Finding an opponent"}</h1>
+      ${against?`<p class="fine">Battlefield · ${mapName(ticket.map)}</p>`:""}
       <p>${against || single ? "You can stay in the queue for up to seven days. Close this tab if you like and resume later from your player page." : "Keep this tab open to match automatically. After pairing, both players can resume at any time."}</p>
       <div class="search-state"><span class="signal"></span> In queue · No model calls yet</div>
       ${against?`<button class="btn full" id="invite-rival">${icon("copy")} Copy challenge link</button>`:

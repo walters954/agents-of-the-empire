@@ -107,6 +107,7 @@ export async function migrate(pool:Pool,data?:Source,dryRun=false){
       if(data)await seed(db,data);
       await db.query("INSERT INTO empire.schema_versions(version,source_digest) VALUES(1,$1)",[data?checksum(data):null]);
     }
+    const upgrade=await db.query("INSERT INTO empire.schema_versions(version) VALUES(2) ON CONFLICT DO NOTHING");
     const counts=(await db.query(`SELECT (SELECT count(*)::int FROM empire.players) AS players,
       (SELECT count(*)::int FROM empire.commanders) AS commanders,
       (SELECT count(*)::int FROM empire.matches WHERE NOT finished) AS active,
@@ -114,7 +115,7 @@ export async function migrate(pool:Pool,data?:Source,dryRun=false){
       (SELECT count(*)::int FROM empire.tickets) AS tickets,
       (SELECT count(*)::int FROM empire.private_rooms) AS rooms`)).rows[0];
     await db.query(dryRun?"ROLLBACK":"COMMIT");
-    return {applied:!dryRun&&!row.rowCount,dryRun,version:1,...counts};
+    return {applied:!dryRun&&(!row.rowCount||!!upgrade.rowCount),dryRun,version:2,...counts};
   }catch(error){
     await db.query("ROLLBACK").catch(()=>{});
     throw error;

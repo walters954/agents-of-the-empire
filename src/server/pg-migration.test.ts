@@ -58,7 +58,7 @@ test("Postgres migration preserves access, private rooms, invitations, games and
   const match=await from(a,{op:"start",mode:"practice",name:"Practice",fingerprint:registration.fingerprint},"agent");
   const opening=await from(a,{op:"observe",id:match.match.id},"agent");
   const moved=await from(a,{...opening.next,actions:[{type:"gather",unit_id:"Aw2"}]},"agent");
-  const offered=await from(b,{op:"challenge",against:"red",commanderId:second.commanderId},"agent");
+  const offered=await from(b,{op:"challenge",against:"red",commanderId:second.commanderId,map:"reach"},"agent");
   const room=await from(roomKey,{op:"create",options:{field:"valley",rounds:15},player:{name:"Rook",control:"Manual"}},"arena");
   const handoff=await from(owner,{op:"registerOptions"});
   const broken=new Map(data);
@@ -76,9 +76,11 @@ test("Postgres migration preserves access, private rooms, invitations, games and
   assert.equal((await to(owner,{op:"me"})).owner.handle,"red");
   const status=await to(a,{op:"status"},"agent");
   assert.equal(status.invitations[0].id,offered.waiting.id);
+  assert.equal(status.invitations[0].map,"reach");
   assert.equal((await to(a,{op:"observe",id:match.match.id},"agent")).match.index,moved.match.index);
   const game=await to(a,status.invitations[0].accept,"agent");
   assert.equal(game.match.opponent,"blue");
+  assert.equal(game.match.map,"reach");
   const restored=await to(roomKey,{op:"state",code:room.code},"arena");
   assert.equal(restored.players.A.name,"Rook");
   const challenge=`league/v1/challenges/${handoff.id}.json`;

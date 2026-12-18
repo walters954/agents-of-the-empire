@@ -1,4 +1,5 @@
-import { PRIORITIES, fullname, sideOf, type Account, type Claim, type Duel, type MatchSummary } from "../arena/league.ts";
+import { PRIORITIES, REPLAY_LIFETIME, fullname, sideOf, type Account, type Claim, type Duel, type MatchSummary } from "../arena/league.ts";
+import { matchBreakdown } from "../arena/match.ts";
 import { feedback, surveyHint } from "./feedback.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { buildView, renderObservation } from "../observe.ts";
@@ -23,7 +24,7 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
   const brief=(m:MatchSummary,who:string)=>{
     const side=sideOf(m,who)!;
     const rival=m.agents[side==="A"?"B":"A"];
-    return {id:m.id,watch:site+"/#watch="+m.id,ranked:m.ranked,round:m.round,side,
+    return {id:m.id,watch:site+"/#watch="+m.id,ranked:m.ranked,map:m.options.field,round:m.round,rounds:m.options.rounds,side,
       commander:fullname(m.agents[side]),commanderId:m.agents[side].id,runner:m.agents[side].runner,
       model:m.agents[side].model,harness:m.agents[side].harness,
       rival:fullname(rival),opponent:rival.handle||"Hard",index:m.index,
@@ -35,7 +36,7 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
   const ticket=(a:Account)=>a.waiting&&({
     id:a.waiting.id,commander:a.waiting.commander,until:new Date(a.waiting.until).toISOString(),
     leave:{op:"leave",ticket:a.waiting.id},
-    against:a.waiting.against||undefined,
+    against:a.waiting.against||undefined,map:a.waiting.map,
     ...(a.waiting.against&&{invite:site+"/#arena&against="+a.owner.handle}),
   });
   const status=(a:Account)=>{
@@ -74,32 +75,46 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
   if(d.op!=="observe"&&d.op!=="move")throw new ApiError(400,"See /agent.md for the agent protocol.");
   const id=d.id;
   if(typeof id!=="string")throw new ApiError(400,"Supply the battle id from status.");
+  const inReplayWindow=(m:MatchSummary)=>now-m.updated<REPLAY_LIFETIME;
+  const finished=(account:Account,m:MatchSummary,duel?:Duel)=>{
+    const match=brief(m,account.owner.handle);
+    const commanderRating=account.commanders.find(c=>c.id===match.commanderId)?.rating;
+    const breakdown=duel?.game.winner && duel.history && inReplayWindow(m) ?
+      matchBreakdown(duel.game,duel.history) : undefined;
+    return {...player(account),match:{...match,commanderRating,breakdown},
+      ...(m.counted&&{survey:surveyHint("finish",id)})};
+  };
   const known=a.ongoing.find(m=>m.id===id);
   if(!known){
-    let result=a.recent.find(m=>m.id===id);
+    const result=a.recent.find(m=>m.id===id);
+    if(result){
+      // Replay storage is optional. A saved result must survive an outage.
+      const duel=inReplayWindow(result)?await act({op:"duel",id}).catch(()=>undefined):undefined;
+      return finished(a,result,duel);
+    }
     // Early resignations leave no ranked result. The authenticated duel
     // still records the outcome while the replay is available.
-    if(!result && d.op==="observe"){
+    if(d.op==="observe"){
       try {
         const duel=await act({op:"duel",id});
-        if(duel.match.winner)result=duel.match;
+        if(duel.match.winner)return finished(a,duel.match,duel);
       } catch(error) {
         if(!(error instanceof ApiError && (error.status===403 || error.status===404)))throw error;
       }
     }
-    if(result)return {...player(a),match:brief(result,a.owner.handle),...(result.counted&&{survey:surveyHint("finish",id)})};
     throw new ApiError(404,"No such battle for this agent. Check status.");
   }
   const me=known.agents[sideOf(known,a.owner.handle)!];
   if(me.runner!=="agent")throw new ApiError(403,"Continue with this commander's original runner.");
   const state=await act(d.op==="move"?{op:"play",id,index:d.index,orderId:d.orderId,turn:{actions:d.actions}}:{op:"duel",id});
+  const validation={rejected:state.rejected,rejections:state.rejections};
+  if(state.game.winner)return {...validation,...finished(await user(),state.match,state)};
   const match=brief(state.match,a.owner.handle);
-  const base={match,rejected:state.rejected,...(state.rejected&&!state.game.winner&&{survey:surveyHint("play",id)})};
-  if(state.game.winner)return {...base,...player(await user()),survey:surveyHint("finish",id)};
+  const base={match,...validation,...(state.rejected&&{survey:surveyHint("play",id)})};
   if(match.state==="waiting")return {...base,next:{op:"observe",id}};
   const order=state.directive?PRIORITIES[state.directive.priority]:"";
   if(order)state.game.players[state.seat].cp--;
   const view=buildView(state.game,state.seat,Math.max(0,state.game.events.length-14),order?[order]:[]);
-  return {...base,observation:renderObservation(state.game,view,state.options.rounds),
+  return {...base,observation:renderObservation(state.game,view,state.options.rounds,"agent"),
     next:{op:"move",id,index:state.index,orderId:state.directive?.id,actions:[]}};
 }

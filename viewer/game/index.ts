@@ -46,7 +46,7 @@ function route() {
     if (saved) return start(saved);
     history.replaceState(null, "", location.pathname);
   }
-  dispose = hub(hash === "battles" || hash === "rankings" ? hash : "home");
+  dispose = hub(hash === "battles" ? "battles" : params.has("rankings") ? "rankings" : "home", params);
 }
 document.addEventListener("click", e => {
   const id = (e.target as Element).closest("button")?.id;

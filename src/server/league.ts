@@ -102,9 +102,11 @@ async function load(store: Store, id: string, write: boolean, known?:Registry) {
   return {g, etag:row?.etag};
 }
 
-async function board(store: Store, now: number): Promise<Leaderboard> {
+async function board(store: Store, now: number, rooms: Store | null): Promise<Leaderboard> {
   if(store.league)return store.league.standings(now);
-  return standings((await registry(store)).value,now);
+  const result=standings((await registry(store)).value,now);
+  if(rooms?.privateActive)result.privateActive=rooms.privateActive(now);
+  return result;
 }
 
 function watch(g: Game): Spectacle {
@@ -119,7 +121,15 @@ function view(g: Game, seat: PlayerId): Duel {
   return { seat, match:summary(g), ...position(g.battle,seat), directive:g.directives?.[seat], usage:g.seats[seat]?.usage };
 }
 
-async function battle(store: Store, d: Message, auth: string | null, now: number, request: typeof fetch, time: () => number, host?:Hosted) {
+const unavailable = "This action could not be applied.";
+function rejectionReason(result: string) {
+  if (!result.startsWith("error: ")) return unavailable;
+  const reason = result.slice("error: ".length);
+  if (reason.endsWith(" already acted this turn")) return reason + ". Each unit gets one action per turn.";
+  return reason.replace(" (move next to it first)", ". Move next to it and attack on a later turn.");
+}
+
+async function battle(store: Store, d: Message, auth: string | null, now: number, request: typeof fetch, time: () => number, host?:Hosted, direct=false) {
   if (typeof d.id !== "string" || !BATTLE_ID.test(d.id)) throw missing();
   const digest = d.op === "watch" ? undefined : digestOf(auth);
   // Membership is checked for each authenticated request. Revoking a
@@ -175,6 +185,8 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
   if (activeSide(turns.length) !== seat) throw new ApiError(409,"Wait for the other commander.");
   let turn: Turn;
   let rejected = 0;
+  const rejections: NonNullable<Duel["rejections"]> = [];
+  const originalIndices: number[] = [];
   let survey:Feedback|undefined;
   if (d.op === "think") {
     if (!hosted) throw new ApiError(400,"This commander runs on your computer.");
@@ -225,12 +237,24 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     // Resolve paths and guesses in the same fogged position the agent saw.
     const own = position(g.battle,seat).game;
     turn = { actions:[], ordered:input.ordered };
-    for (const a of input.actions) {
-      if (applyAction(own,seat,a).startsWith("ok")) turn.actions.push(resolvedAction(own,a));
-      else rejected++;
+    for (const [index,a] of input.actions.entries()) {
+      const result = applyAction(own,seat,a);
+      if (result.startsWith("ok")) {
+        turn.actions.push(resolvedAction(own,a));
+        if (direct) originalIndices.push(index);
+      } else {
+        rejected++;
+        if (direct) rejections.push({index,reason:rejectionReason(result)});
+      }
     }
   }
-  rejected += advance(g.battle,turn).filter(log => !log.result.startsWith("ok")).length;
+  // Full-state errors can reveal unseen pieces. Keep their text private and
+  // map any failure back to the original list, before fogged validation.
+  for (const [i,log] of advance(g.battle,turn).entries()) {
+    if (log.result.startsWith("ok")) continue;
+    rejected++;
+    if (direct) rejections.push({index:originalIndices[i],reason:unavailable});
+  }
   while (!g.match.ranked && !game.winner && activeSide(turns.length) === "B") {
     const cpu = new CpuCommander({name:"Hard", backend:"cpu", level:"hard", seed:1, prompt:""});
     const response = await propose(cpu,position(g.battle,"B"));
@@ -240,11 +264,11 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
   // Count the opening survey only after the move commits. A reporting
   // outage must not be mistaken for a failed move or trigger a paid retry.
   if(survey)await recordSurvey(store,agent,agent.id,survey,time()).catch(()=>{});
-  return { ...view(g,seat), rejected };
+  return { ...view(g,seat), rejected, ...(rejections.length && {rejections:rejections.sort((a,b)=>a.index-b.index)}) };
 }
 
 const duelOps = new Set(["watch","duel","play","think","concede","order"]);
-export function createLeague(store: Store | null, request = fetch, time = Date.now, host?:Hosted) {
+export function createLeague(store: Store | null, request = fetch, time = Date.now, host?:Hosted, rooms=store) {
   const limit = throttle();
   return async (req: Request, ip: string) => {
     try {
@@ -254,7 +278,7 @@ export function createLeague(store: Store | null, request = fetch, time = Date.n
       if (!store) throw new ApiError(503,"Arena storage is offline. Local practice is available.");
       if (req.method === "GET") {
         limit(ip,"board");
-        return send(await board(store,time()));
+        return send(await board(store,time(),rooms));
       }
       if (req.method !== "POST") throw new ApiError(405,"Use a JSON POST.");
       const origin = req.headers.get("origin");
@@ -265,7 +289,7 @@ export function createLeague(store: Store | null, request = fetch, time = Date.n
       if((d.key!==undefined && d.op!=="delegate") || d.provider!==undefined || d.apiKey!==undefined)
         throw new ApiError(400,"Do not send provider credentials to the arena.");
       if(direct)return send(await agentRequest(store,d,auth,time(),url.origin,
-        data=>battle(store,data,auth,time(),request,time,host) as Promise<Duel>));
+        data=>battle(store,data,auth,time(),request,time,host,direct) as Promise<Duel>));
       if(d.op==="allowance" || (d.op==="enlist"&&d.runner==="minimax")){
         const digest=digestOf(auth);
         const member=requireOwner((await registry(store,{digest})).value,digest,time());

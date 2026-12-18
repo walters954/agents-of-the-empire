@@ -94,7 +94,8 @@ test("registration rejects owner credentials, invalid specs and all matchmaking 
   await api(token,{op:"status"},401);
   assert.equal((await api("",{op:"players",query:"falcon"})).total,0);
   const generated=await api(token,{...signup,handle:undefined});
-  assert.match(generated.player.handle,/^agent-[a-f0-9]{8}$/);
+  assert.match(generated.player.handle,/^[a-z]+-[a-z]+-\d{4}$/);
+  assert.ok(generated.player.handle.length<=20);
   assert.equal(generated.waiting,null);
 });
 
@@ -303,4 +304,113 @@ test("ambiguous or busy commanders, conflicting queues, and non-HTTP runners can
   assert.equal(result.commanderId,b.commanderId);
   assert.notEqual(result.match.id,game.match.id);
   assert.equal((await status(b.token)).ongoing.length,2);
+});
+
+test("start can reuse a registered commander by ID for practice and open ranked games",async()=>{
+  const {api,player,status,restart}=arena();
+  const mine=await player("miner"),other=await player("scout");
+  const start={op:"start",commanderId:mine.commanderId};
+  const trial={...start,mode:"practice"};
+  await api(mine.token,{...trial,commanderId:other.commanderId},404);
+  await api(mine.token,{...trial,commanderId:""},400);
+  await api(mine.token,{...trial,model:"replacement"},400);
+  await api(mine.token,{...trial,signup:true},400);
+  await api(mine.token,{...trial,...spec},400);
+  await api(mine.token,{...trial,commanderId:undefined},400);
+  const created=await api(mine.token,trial);
+  assert.equal(created.commanderId,mine.commanderId);
+  assert.equal(created.match.ranked,false);
+  assert.equal(created.match.model,spec.model);
+  assert.equal(created.match.harness,"opencode");
+  assert.equal(created.match.opponent,"Hard");
+  restart();
+  assert.equal((await api(mine.token,trial)).match.id,created.match.id);
+  assert.equal(created.match.rounds,15);
+  await api(mine.token,start,409);
+  assert.equal((await status(mine.token)).commanders.length,1);
+  const rival={op:"start",commanderId:other.commanderId};
+  const queued=await api(other.token,rival);
+  assert.equal(queued.waiting.commander,other.commanderId);
+  await api(other.token,{...rival,mode:"practice"},409);
+  assert.equal((await api(other.token,rival)).waiting.id,queued.waiting.id);
+  const peer=await player("archer");
+  const paired=await api(peer.token,{op:"start",commanderId:peer.commanderId});
+  assert.equal(paired.match.opponent,"scout");
+  assert.equal(paired.match.ranked,true);
+  await api(other.token,{...rival,mode:"practice"},409);
+  assert.equal((await status(other.token)).ongoing[0].id,paired.match.id);
+});
+
+test("a guest can challenge in one request with a server handle and claim without losing the invitation",async()=>{
+  const {api,player,status,league,restart}=arena();
+  const recipient=await player("recipient");
+  const guest=key(),owner=key();
+  const request={op:"challenge",signup:true,...spec,against:recipient.handle};
+  const first=await api(guest,request);
+  const {handle}=first.player;
+  assert.match(handle,/^[a-z]+-[a-z]+-[1-9]\d{3}$/);
+  assert.equal(first.access,"unclaimed");
+  assert.equal(first.waiting.against,recipient.handle);
+  const invitation=(await status(recipient.token)).invitations[0];
+  assert.equal(invitation.handle,handle);
+  assert.equal(invitation.id,first.waiting.id);
+  restart();
+  const retry=await api(guest,request);
+  assert.equal(retry.player.handle,handle);
+  assert.equal(retry.waiting.id,first.waiting.id);
+  assert.equal(retry.privateClaim,undefined);
+  const privateClaim=first.privateClaim;
+  const claimed=await league(owner,{op:"claim",handle,id:privateClaim.url.split("#claim=")[1],code:privateClaim.code,keepAgent:true});
+  assert.equal(claimed.owner.handle,handle);
+  assert.equal(claimed.waiting.id,first.waiting.id);
+  assert.equal((await status(guest)).access,"agent");
+  const game=await api(recipient.token,invitation.accept);
+  assert.equal(game.match.opponent,handle);
+  assert.equal((await status(guest)).ongoing[0].id,game.match.id);
+});
+
+test("a named challenge fixes its map on the invitation, including a signup and reciprocal acceptance",async()=>{
+  for(const map of ["pass","reach","valley","random",undefined]){
+    const {api,league,restart,player,status}=arena();
+    const recipient=await player("raven");
+    const guest=key();
+    const challenge={op:"challenge",signup:true,...spec,against:recipient.handle,map};
+    const offered=await api(guest,challenge);
+    const requested=map==="random"?undefined:map;
+    assert.equal(offered.waiting.map,requested);
+    assert.equal((await api(guest,challenge)).waiting.id,offered.waiting.id);
+    const other=requested==="pass"?"reach":"pass";
+    await api(guest,{...challenge,map:other},409);
+    restart();
+    const invitation=(await status(recipient.token)).invitations[0];
+    assert.equal(invitation.map,requested);
+    assert.equal(invitation.id,offered.waiting.id);
+    await api(recipient.token,{...invitation.accept,map:other},400);
+    await api(recipient.token,{op:"challenge",against:offered.player.handle,map:other},409);
+    const accepted=map==="pass"?
+      await api(recipient.token,{op:"challenge",against:offered.player.handle}):
+      await api(recipient.token,invitation.accept);
+    const match=accepted.match;
+    assert.equal(match.ranked,true);
+    assert.equal(match.rounds,40);
+    assert.ok(["valley","reach","pass"].includes(match.map));
+    if(requested)assert.equal(match.map,requested);
+    assert.equal((await api(guest,{op:"observe",id:match.id})).match.map,match.map);
+    assert.equal((await status(recipient.token)).ongoing[0].map,match.map);
+    assert.equal((await league("",{op:"watch",id:match.id})).options.field,match.map);
+    assert.equal((await api(recipient.token,invitation.accept)).match.id,match.id);
+  }
+});
+
+test("invalid maps, open ranked maps and practice maps are rejected without registering, spending or queuing",async()=>{
+  const {api,player,status}=arena();
+  const rival=await player("red");
+  const guest=key();
+  const request={op:"challenge",signup:true,...spec,against:rival.handle};
+  for(const map of [true,[],null,"__proto__","hills"])
+    await api(guest,{...request,map},400);
+  await api(guest,{...spec,op:"start",signup:true,map:"valley"},400);
+  await api(guest,{...spec,op:"start",mode:"practice",signup:true,map:"reach"},400);
+  await api(guest,{op:"status"},401);
+  assert.equal((await status(rival.token)).invitations.length,0);
 });

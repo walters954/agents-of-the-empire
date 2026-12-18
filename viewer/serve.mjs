@@ -19,7 +19,7 @@ const host = process.env.HOST || "127.0.0.1";
 const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
 const store = new LocalStore();
 const localLeague = new LocalFiles(join(root, ".arena-local"));
-const league = createLeague(localLeague,fetch,Date.now,hostedConfig());
+const league = createLeague(localLeague,fetch,Date.now,hostedConfig(),store);
 const observe = observer(localLeague);
 const services = new Map([
   ["/api/arena",observe("arena",createApi(store,loopback))],

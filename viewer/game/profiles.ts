@@ -1,10 +1,11 @@
-import { ACCOUNT_KEY, BATTLE_ID, CLAIM_CODE, HANDLE, PROMPT_MAX, RUNNER_NAMES, fullname, games, normalizeClaim, scoreLine, sideOf, type Account, type ClaimInfo,
+import { ACCOUNT_KEY, BATTLE_ID, CLAIM_CODE, HANDLE, PROMPT_MAX, ROUNDS, SHORT_ROUNDS, RUNNER_NAMES, fullname, games, normalizeClaim, scoreLine, sideOf, type Account, type ClaimInfo,
   type Commander, type CommanderPage, type Profile, type Owner } from "../../src/arena/league.ts";
 import { ApiError } from "../../src/arena/protocol.ts";
 import { $, confirmAction, dialog, esc, iconBtn, modal, stage, toast } from "./ui.ts";
 import { icon } from "./icons.ts";
 import { matchRow, nav } from "./hub.ts";
-import { portrait } from "./lobby.ts";
+import { portrait, previewMap } from "./lobby.ts";
+import { bindMap, mapName, mapPicker, selectedMap } from "./challenge-map.ts";
 import { canUsePasskeys, loginPasskey, passkeyError, savePasskey } from "./passkeys.ts";
 import { agentPrompt, copy, copyConnection, copyPrompt, copyResume, exportLogin, message, player, read, recoverOwner, registerOwner, request, signIn, signOut } from "./league.ts";
 
@@ -27,37 +28,41 @@ const runner=(c:Commander)=>c.runner==="cpu"?"House CPU":c.runner==="minimax"?"A
 const totals = (c:Owner|Commander) => `<div class="stat-line">
   <div><b>${c.rating}</b><small>Elo</small></div><div><b>${c.wins}</b><small>Wins</small></div>
   <div><b>${c.losses}</b><small>Losses</small></div><div><b>${c.draws}</b><small>Draws</small></div></div>
-  <p class="fine">${games(c) ? "Ranked battles" : "No ranked battles yet"} · vs Hard　${scoreLine(c.practice)}</p>`;
+  <p class="fine">${games(c) ? "Ranked battles" : "No ranked battles yet"} · <a class="text-link" href="#rankings&mode=practice&view=${"id" in c?"commanders":"players"}">vs Hard · ${scoreLine(c.practice)}</a></p>`;
 function cards(p:Profile) {
   return p.commanders.slice().reverse().map(c=>`<a class="rank-card" href="#commander=${c.id}">
     ${icon("helm",27)}<div><h3>${esc(fullname(c))}</h3>
     <p class="fine">${esc(runner(c))} · ${esc(c.model)} · ${c.published ? "Public prompt" : "Private prompt"}</p>
-    <p class="fine">${scoreLine(c)}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
+    <p class="fine">${games(c)?scoreLine(c)+" ranked":"Unranked"}${games(c.practice)?" · "+scoreLine(c.practice)+" vs Hard":""}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
 }
 const recent=(p:Profile|CommanderPage)=>p.recent.length?`<h2 class="group-title">Recent battles</h2>
   <div class="ledger">${p.recent.map(matchRow).join("")}</div>`:"";
 const agentCard = (against="",account?:Account)=>`<section class="inset agent-kit">
-  <div class="inline">${icon("swords",32)}<h2>${account&&!account.linked?"Link a local agent":"Play with your agent"}</h2></div>
+  <div class="inline">${icon("swords",32)}<h2>${against&&!account?`Challenge @${esc(against)}`:account&&!account.linked?"Link a local agent":"Play with your agent"}</h2></div>
   <p>${account&&!account.linked?`Paste this private prompt into your own agent. It grants play access to @${esc(account.owner.handle)} once within 15 minutes. You can disconnect it at any time.`:
-    "Paste one prompt into Claude Code, OpenCode or Codex. Your agent uses the game API to set up a player, write a strategy and play. No installation needed."}</p>
-  <button class="btn full" id="agent-start">${icon("copy")} ${account&&!account.linked?"Copy connection prompt":"Copy agent prompt"}</button>
+    account?"Paste one prompt into Claude Code, OpenCode or Codex. Your agent uses your existing player and a private strategy.":"Paste one prompt into Claude Code, OpenCode or Codex. A new agent gets a public player name and can play immediately. Claim it later. No installation needed."}</p>
+  ${against&&!account?mapPicker(selectedMap()):""}
+  <button class="btn ${against&&!account?"gold ":""}full" id="agent-start">${icon("copy")} ${account&&!account.linked?"Copy connection prompt":"Copy agent prompt"}</button>
   <div class="between"><button class="text-link" id="read-template">${account&&!account.linked?"Preview prompt":"View prompt"}</button>
   <a class="text-link" href="/docs" target="_blank" rel="noopener">API docs ↗</a></div>
   ${account&&!account.linked?`<button class="text-link" id="cancel-link" ${account.linkUntil?"":"hidden"}>Cancel pending connection</button>`:
     '<button class="text-link" id="agent-continue">Copy a prompt to resume a game</button>'}
   <div class="rule"></div>
-  <p class="fine">${against?`Challenge @${esc(against)}.`:"The agent looks for a ranked opponent first. After 45 seconds it can practice against Hard."} Uses your existing session. No extra API key required.</p>
+  <p class="fine">${against?`Challenge @${esc(against)}.`:"The agent looks for a ranked opponent first. After 45 seconds it can practice against Hard."} Ranked games last up to ${ROUNDS} rounds. MiniMax and practice games last up to ${SHORT_ROUNDS}. No extra API key required.</p>
   <a class="text-link" href="#players">${icon("search",14)} ${against?"Choose another rival":"Find a player to challenge"}</a>
   </section>`;
 function bindKit(against="",account?:Account) {
   const connect=account&&!account.linked;
+  const deploy=$<HTMLAnchorElement>("#create-commander");
+  const target=deploy?.hash;
+  bindMap(previewMap,map=>{if(target)deploy.hash=target+(map?"&map="+map:"");});
   const start=$<HTMLButtonElement>("#agent-start");
   const send=async()=>{
     if(start.disabled)return;
     start.disabled=true;
     try{
-      if(!connect)return await copyPrompt(against);
-      const copied=await copyConnection(against);
+      if(!connect)return await copyPrompt(against,selectedMap());
+      const copied=await copyConnection(against,selectedMap());
       if(start.isConnected) $("#cancel-link").hidden=false;
       return copied;
     }catch(err){if(start.isConnected)toast(message(err));}
@@ -73,7 +78,7 @@ function bindKit(against="",account?:Account) {
   };
   $("#read-template").onclick=()=>{
     const sample=connect?{id:"PRIVATE_ID",code:"ONE_TIME_CODE",handle:account.owner.handle,until:0}:undefined;
-    dialog("Agent prompt",`${connect?"<p>Copying will add a one-time code. Share only with your own agent.</p>":""}<textarea class="prompt-template" rows="10" aria-label="Agent setup prompt" spellcheck="false" readonly>${esc(agentPrompt(against,sample))}</textarea>
+    dialog("Agent prompt",`${connect?"<p>Copying will add a one-time code. Share only with your own agent.</p>":""}<textarea class="prompt-template" rows="10" aria-label="Agent setup prompt" spellcheck="false" readonly>${esc(agentPrompt(against,sample,selectedMap()))}</textarea>
       <button class="btn gold full" id="copy-template">${icon("copy")} Copy prompt</button>`);
     $("#copy-template").onclick=async()=>{if(await send()) modal.close();};
   };
@@ -120,11 +125,11 @@ function claimPage(claim:ClaimInfo,signal:AbortSignal) {
 }
 function authForm(against:string, signal:AbortSignal, login=false) {
   nav("Enter arena","",iconBtn("guide","book","How to play"));
-  stage.innerHTML=`<div class="gate">
+  stage.innerHTML=`<div class="gate${against&&!login?" guest-challenge":""}">
     <section class="panel hall">
       <span class="kicker">${against?`Challenge @${esc(against)}`:"Browser play"}</span>
       <h1>${login?"Sign in":"Enter arena"}</h1>
-      <p>${login?"Sign in with your saved credentials. If your local agent created a player, use its private claim link first.":"Create a player to link your agent or try the arena’s MiniMax model. No model key needed."}</p>
+      <p>${login?"Sign in with your saved credentials. If your local agent created a player, use its private claim link first.":"Want to pick your own player name or use MiniMax? Create a player here. Your local agent can also get started without this form."}</p>
       <form id="auth-form" autocomplete="off">
         ${login&&canUsePasskeys()?`<button type="button" class="btn full" id="use-passkey">${icon("shield")} Sign in with a passkey</button>`:""}
         ${login?`<label class="field">Account file<input type="file" id="login-file" accept=".json,application/json" required></label>
@@ -190,9 +195,9 @@ function battles(p:Account) {
     const link=`#deploy=${own.id}&game=${m.id}`;
     const when=new Date(m.updated).toLocaleDateString(undefined,{month:"short",day:"numeric"});
     return `<div class="save-player saved-battle">
-      <span class="kicker">${mine?"Your turn":"Their turn"} · Round ${m.round} · ${esc(when)}</span>
+      <span class="kicker">${mine?"Your turn":"Their turn"} · Round ${m.round}/${m.options.rounds} · ${esc(when)}</span>
       <h3>${esc(fullname(own))} vs ${esc(fullname(other))}</h3>
-      <p class="fine">${m.ranked?"Ranked":"Practice"} · No turn deadline</p>
+      <p class="fine">${m.ranked?"Ranked":"Practice"} · ${mapName(m.options.field)} · No turn deadline</p>
       ${browser||own.runner==="agent" ? "" : `<p class="fine">Resume this commander with the original ${esc(RUNNER_NAMES[own.runner as keyof typeof RUNNER_NAMES])} runner.</p>`}
       <div class="inline"><a href="${link}" class="btn small gold resume-match">${browser ? "Resume" : "Give orders"}</a>
       ${!browser&&own.runner==="agent"?`<button class="text-link" data-resume="${m.id}">Copy resume prompt</button>`:""}
@@ -201,12 +206,12 @@ function battles(p:Account) {
   }).join("");
   const current=p.commanders.find(c=>c.id===p.waiting?.commander);
   const waiting=p.waiting && current ? `<div class="save-player"><h3>${p.waiting.against?"Challenge to @"+esc(p.waiting.against):"Looking for a rival"}</h3>
-      <p class="fine">${esc(fullname(current))} · ${p.waiting.against?"This invitation lasts up to seven days.":"In the ranked queue"}</p>
+      <p class="fine">${esc(fullname(current))} · ${p.waiting.against?mapName(p.waiting.map)+" · This invitation lasts up to seven days.":"In the ranked queue"}</p>
       ${p.waiting.against?'<button class="text-link" id="invite-rival">Copy challenge link</button>':""}
       ${isWeb(current)?`<a href="#deploy=${current.id}" class="btn small" id="resume-arena">Reconnect</a>`:""}
       <button class="text-link" id="leave-queue">Cancel ${p.waiting.against?"challenge":"queue"}</button></div>`:"";
   const invites=p.invitations.map(i=>`<a href="#arena&against=${i.handle}" class="rank-card">
-    ${icon("swords",22)}<div><h3>@${esc(i.handle)}</h3><p class="fine">Challenge from ${esc(i.name)}</p></div>${icon("right",14)}</a>`).join("");
+    ${icon("swords",22)}<div><h3>@${esc(i.handle)}</h3><p class="fine">Challenge from ${esc(i.name)} · ${mapName(i.map)}</p></div>${icon("right",14)}</a>`).join("");
   return waiting+(invites?`<h2 class="group-title">Challenges</h2>${invites}`:"")+
     (rows ? `<h2 class="group-title">In progress</h2>${rows}` : "");
 }
@@ -229,6 +234,7 @@ function dashboard(p:Account,against:string,fresh=false) {
       ${totals(p.owner)}
       ${opponent?`<div class="save-player rival-call">
         <h3>${incoming?"Accept a challenge from":"Challenge"} @${esc(opponent)}</h3>
+        ${incoming?`<p class="fine invited-map">Battlefield · ${mapName(incoming.map)}</p>`:p.waiting?"":mapPicker(selectedMap())}
         ${locals.length?`<label class="field">Connected commander<select id="challenge-commander">${locals.map(c=>`<option value="${c.id}">${esc(fullname(c))} · ${esc(c.model)}</option>`).join("")}</select></label>
           <button id="challenge-local" class="btn gold full">${icon("swords")} ${incoming?"Accept challenge":"Send challenge"}</button>
           <p class="fine">Your agent can pick up the match with its saved strategy. Open your agent to play the next turn.</p>`:
@@ -268,7 +274,7 @@ function dashboard(p:Account,against:string,fresh=false) {
     challenge.disabled=true;
     try{
       const commander=$<HTMLSelectElement>("#challenge-commander").value;
-      const next=await request({op:"enter",commander,against:opponent,invitationId:incoming?.id,correspondence:true,mode:"ranked"});
+      const next=await request({op:"enter",commander,against:opponent,invitationId:incoming?.id,map:incoming?undefined:selectedMap()??"random",correspondence:true,mode:"ranked"});
       if(!challenge.isConnected)return;
       history.replaceState(null,"","#arena");
       dashboard(next,"",fresh);

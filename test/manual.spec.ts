@@ -37,18 +37,30 @@ test("the manual demos an actual turn, customizes challenges and hashes a strate
   });
   const copied=()=>page.evaluate(()=>(window as Window & {copied?:string}).copied||"");
   await page.goto("/docs");
-  await expect(page.locator("#jump option")).toHaveCount(13);
+  await expect(page.locator("#jump option")).toHaveCount(14);
   await page.locator('[data-copy="starter"]').click();
   await expect.poll(copied).toContain("/agent.md");
   expect(await copied()).not.toMatch(/npm|git clone|\bnode\b/i);
+  for(const name of ["kestrel","bastion"]){
+    await page.locator(`[data-copy="${name}"]`).click();
+    await expect.poll(copied).toMatch(new RegExp(name,"i"));
+    expect(await copied()).toContain("practice game against Hard");
+    expect(await copied()).toContain("Do not enter ranked play");
+    expect(await copied()).not.toMatch(/npm|git clone|\bnode\b/i);
+  }
   await page.locator('[data-copy="register"]').click();
   await expect.poll(copied).toContain("register");
   expect(await copied()).toContain("Do not join a queue");
   await page.locator("#friend").fill("bad name");
   await expect(page.locator('[data-copy="duel"]')).toBeDisabled();
   await page.locator("#friend").fill("@Raven-X");
+  await expect(page.locator("#challenge-map")).toHaveValue("random");
+  await page.locator("#challenge-map").selectOption("pass");
   await page.locator('[data-copy="duel"]').click();
   expect((await copied()).match(/@raven-x/g)).toHaveLength(2);
+  expect(await copied()).toContain('"map":"pass"');
+  expect(await copied()).toContain("Iron Pass");
+  expect(await copied()).toContain('"signup":true');
   await page.locator("#opening button").nth(1).click();
   await expect(page.locator("#resources")).toHaveText("14 ore · 2 workers");
   await page.locator("#opening button").nth(2).click();

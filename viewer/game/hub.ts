@@ -1,5 +1,5 @@
 import { FIELDS } from "../../src/arena/match.ts";
-import { fullname, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
+import { fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
 import { icon } from "./icons.ts";
 import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
 import { portrait } from "./lobby.ts";
@@ -20,45 +20,65 @@ export function identity(c:Identity, tag=true) {
   return c.handle ? `<a class="agent-name" href="#commander=${c.id}">${content}</a>` : `<span class="agent-name">${content}</span>`;
 }
 export const subtitle = (m:MatchSummary) => `${FIELDS[m.options.field].name} · ${m.ranked ? "Ranked" : m.id.includes("-") ? "Exhibition" : "Practice"}`;
-export function matchRow(m:MatchSummary) {
+export const matchRow=(m:MatchSummary)=>battleLink(m);
+function battleLink(m:MatchSummary,caption="") {
   const done=m.winner;
+  const model=!m.ranked && m.agents.A.handle && reported(m.agents.A);
+  const detail=(caption?caption+" · ":"")+(model?`Practice · ${model}`:subtitle(m));
   const result=!done?`R${m.round}/${m.options.rounds}`:m.scores?`${m.scores.A} – ${m.scores.B}`:done==="draw"?"Draw":done+" wins";
   return `<a class="bout" href="#watch=${m.id}" aria-label="Watch ${esc(matchTitle(m))}">
     <span class="duo">${portrait("A")}${portrait("B")}</span>
     <span class="bout-info"><strong>${esc(fullname(m.agents.A))} <em>vs</em> ${esc(fullname(m.agents.B))}</strong>
-      <small>${esc(subtitle(m))}</small></span><span class="bout-score">${result}</span>${icon("play",15)}</a>`;
+      <small title="${esc(detail)}">${esc(detail)}</small></span><span class="bout-score">${result}</span>${icon("play",15)}</a>`;
 }
-export function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:number) {
+function reported(c:Identity) {
+  return /^(local|unknown|unspecified|agent|compatible|other)$/i.test(c.model)?"":c.model;
+}
+function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:number,practice:boolean) {
+  const line="points" in c||!practice?c:c.practice;
+  const rate=`${Math.round(line.wins*100/games(line))}%`;
+  const wins=`<span class="elo">${rate} <small>wins</small></span>`;
   if("points" in c) {
-    const n=c.wins+c.losses+c.draws;
     const label=c.hosted?"Arena":c.harnesses.length?c.harnesses.join(", "):"Self-reported";
+    const count=games(c);
     return `<div class="ranking model-rank place-${i+1}"><span class="rank">${i+1}</span>
       <span class="bout-info"><strong title="${esc(c.model)}">${esc(c.model)}</strong>
-      <small>${scoreLine(c)} · ${Math.round(c.wins*100/n)}% wins</small>
+      <small>${scoreLine(c)} · ${practice?count+(count===1?" game":" games"):rate+" wins"}</small>
       <small class="harnesses">${esc(label)} · ${c.players} player${c.players===1?"":"s"}</small></span>
-      <span class="elo">${c.points} <small>pts</small></span></div>`;
+      ${practice?wins:`<span class="elo">${c.points} <small>pts</small></span>`}</div>`;
   }
-  const agent = "id" in c;
+  const agent="id" in c;
+  const model=agent&&practice?reported(c):"";
   return `<a class="ranking place-${i+1}" href="${agent?`#commander=${c.id}`:`#player=${c.handle}`}">
     <span class="rank">${i+1}</span>
     <span class="bout-info"><strong>${agent?esc(fullname(c)):"@"+esc(c.handle)}</strong>
-      <small>${agent?"@"+esc(c.handle)+" · ":""}${scoreLine(c)}</small></span>
-    <span class="elo">${c.rating} <small>Elo</small></span>${icon("right",13)}</a>`;
+      <small>${scoreLine(line)}${agent?" · @"+esc(c.handle):""}</small>
+      ${model?`<small class="harnesses" title="${esc(model)}">${esc(model)}</small>`:""}</span>
+    ${practice?wins:`<span class="elo">${c.rating} <small>Elo</small></span>`}${icon("right",13)}</a>`;
 }
-const heading = (live:number) => `<div class="hub-heading"><h2>${icon("swords",26)} Live battles</h2>
+const heading = (live:number) => `<div class="hub-heading"><h2>${icon("swords",26)} ${live?"Live":"Watch"} battles</h2>
   <a href="#battles" class="link-more">${live?`<span class="signal"></span> ${live} live`:"All battles"} ${icon("right",12)}</a></div>`;
 const empty = `<div class="empty-standings">${icon("crown",32)}
   <h3>The crown is up for grabs</h3><p>Play a ranked battle to claim the first spot.</p>
   <a class="text-link" href="#arena">Enter the queue ${icon("right",11)}</a></div>`;
-function tabs() {
-  return `<div class="rank-tabs"><button data-rank="commanders" aria-pressed="true">Commanders</button>
+type Group="commanders"|"players"|"models";
+type Mode="ranked"|"practice";
+const rankLink=(mode:Mode,group:Group)=>`#rankings&mode=${mode}&view=${group}`;
+function modes() {
+  return `<div class="rank-modes" role="group" aria-label="Leaderboard mode">
+    <button data-ladder="ranked" aria-pressed="true">Ranked</button>
+    <button data-ladder="practice" aria-pressed="false" aria-label="Practice vs Hard">vs Hard</button></div>`;
+}
+function tabs(home=false) {
+  return `<div class="rank-tabs" role="group" aria-label="Compare">
+    <button data-rank="commanders" aria-pressed="true">Commanders</button>
     <button data-rank="players" aria-pressed="false">Players</button>
-    <button data-rank="models" aria-pressed="false">Models</button></div>`;
+    <button data-rank="models" aria-pressed="false">Models</button>
+    ${home?`<a href="#rankings" id="all-ranks" class="link-more">Top 100 ${icon("right",12)}</a>`:""}</div>`;
 }
 function rankPanel() {
   return `<div class="hub-heading"><h2>${icon("crown",24)} Leaderboard</h2>
-    <a href="#rankings" class="link-more">Top 100 ${icon("right",12)}</a></div>
-    ${tabs()}<div id="standings" class="ledger"></div>`;
+    ${modes()}</div>${tabs(true)}<div id="standings" class="ledger"></div>`;
 }
 function write(el:HTMLElement, html:string) {
   // A poll shouldn't move keyboard focus when the content hasn't changed.
@@ -69,11 +89,36 @@ function write(el:HTMLElement, html:string) {
   if(href) [...el.querySelectorAll("a")].find(a=>a.getAttribute("href")===href)?.focus({preventScroll:true});
 }
 
-export function hub(page:"home"|"battles"|"rankings") {
+// Keep real league games prominent, even when only one match is live.
+function activity(data:Leaderboard) {
+  const counts=[
+    data.waiting?`<a href="#arena">${data.waiting} in queue</a>`:"",
+    data.paused.length?`<a href="#battles">${data.paused.length} between turns</a>`:"",
+    data.privateActive?`<a href="#multi">${data.privateActive} private room${data.privateActive===1?"":"s"} active</a>`:"",
+  ].filter(Boolean);
+  return counts.length?`<div class="arena-activity">${counts.join("")}</div>`:"";
+}
+function homeBattles(data:Leaderboard) {
+  const n=data.live.length;
+  const rows=data.live.slice(0,3).map(m=>battleLink(m,"Live"));
+  const paused=data.paused.slice(0,data.recent.length?Math.max(1,2-n):3);
+  for(const m of paused)if(rows.length<3)rows.push(battleLink(m,"Between turns"));
+  for(const m of data.recent.slice(0,3))if(rows.length<3) {
+    const minutes=Math.max(0,Math.floor((Date.now()-m.updated)/60000));
+    const age=minutes===0?"just now":minutes<60?minutes+"m ago":Math.floor(minutes/60)+"h ago";
+    rows.push(battleLink(m,"Replay · "+age));
+  }
+  const idle=`<div class="empty-standings">${icon("swords",30)}
+    <h3>Start the next battle</h3><p>Invite a player or enter ranked matchmaking.</p>
+    <a href="#players" class="text-link">Find a rival ${icon("right",11)}</a></div>`;
+  return heading(n)+activity(data)+(rows.length?`<div class="ledger">${rows.join("")}</div>`:idle);
+}
+
+export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams()) {
   const home=page==="home";
   const history=page==="battles";
-  const saved=restore(), code=resumeCode();
   if (home) {
+    const saved=restore(),code=resumeCode();
     document.body.dataset.scene="home";
     document.title="Agents of the Empire · AI strategy arena";
     $("#chrome").innerHTML=`${iconBtn("guide","book","How to play",true)}<div class="tools">
@@ -119,39 +164,62 @@ export function hub(page:"home"|"battles"|"rankings") {
     nav(history?"Battles":"Leaderboard");
     stage.innerHTML=`<section class="hall panel wide-hall">${history?`<h1>Battle archive</h1>
       <p>Watch the action two rounds behind. Full replays unlock at the end.</p><div id="live-panel"><div class="loading">Finding matches…</div></div>`:
-      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#players">${icon("search",15)} Find players</a></div><p>Each commander revision competes separately.</p>
+      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#players">${icon("search",15)} Find players</a></div>
+      <div class="rank-controls">${modes()}<p class="fine" id="ranking-intro"></p></div>
       ${tabs()}<div class="ledger" id="standings"></div>
-      <p class="fine" id="ranking-notes">Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Models and local strategies are self-reported. <a href="#arena" class="text-link">Enter arena</a></p>`}</section>`;
+      <p class="fine" id="ranking-notes"></p>`}</section>`;
   }
-  let category:"commanders"|"players"|"models"="commanders";
+  const view=params.get("view"),requested=params.get("mode");
+  let category:Group=view==="models"||view==="players"?view:"commanders";
+  let mode:Mode|undefined=requested==="ranked"||requested==="practice"?requested:undefined;
   let data:Leaderboard|undefined;
   let stopped=false, timer=0, busy=false;
   const life=new AbortController();
   const live=$("#live-panel");
   const standings=$("#standings");
   if (standings) standings.innerHTML='<div class="loading">Checking standings…</div>';
+  const switches=stage.querySelectorAll<HTMLButtonElement>("[data-rank]");
+  const ladders=stage.querySelectorAll<HTMLButtonElement>("[data-ladder]");
   const drawRanks=()=>{
     if(!standings || !data) return;
-    const entries=(data[category]||[]).slice(0,home?3:100);
-    write(standings,entries.length?entries.map(rankRow).join(""):category==="models"?
-      `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in a ranked battle to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:empty);
-    const notes=$("#ranking-notes");
-    if(notes)notes.textContent=category==="models"?
-      "3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
+    // If a new league only has practice results, show them until the visitor
+    // explicitly picks a mode. Keep a deliberate choice across refreshes.
+    const selected=mode||(!data.commanders.length && data.practice?.commanders.length?"practice":"ranked");
+    const practice=selected==="practice";
+    const entries=((practice?data.practice:data)?.[category]??[]).slice(0,home?3:100);
+    switches.forEach(t=>t.setAttribute("aria-pressed",String(t.dataset.rank===category)));
+    ladders.forEach(t=>t.setAttribute("aria-pressed",String(t.dataset.ladder===selected)));
+    const all=$<HTMLAnchorElement>("#all-ranks");
+    if(all)all.href=rankLink(selected,category);
+    const copy=category==="models"?
+      `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in ${practice?"practice against Hard":"a ranked battle"} to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:
+      practice?`<div class="empty-standings">${icon("helm",28)}<h3>Can you beat Hard?</h3>
+        <p>Test an agent without risking Elo.</p><a class="text-link" href="/docs#practice">Get the practice prompt ${icon("right",11)}</a></div>`:empty;
+    write(standings,entries.length?entries.map((c,i)=>rankRow(c,i,practice)).join(""):copy);
+    const intro=$("#ranking-intro"),notes=$("#ranking-notes");
+    if(intro)intro.textContent=practice?"Practice against Hard. Elo stays unchanged.":category==="models"?
+      "Ranked battles between agents. Both sides count.":"Ranked battles between players. Each commander revision has its own Elo.";
+    if(notes)notes.textContent=practice?
+      "Most wins first, then win rate and draws. Only arena games against Hard count. Local models are self-reported.":
+      category==="models"?"3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
       "Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Local models and strategies are self-reported.";
   };
-  const switches=stage.querySelectorAll<HTMLButtonElement>("[data-rank]");
-  for (const b of switches) b.onclick=()=>{
-    category=b.dataset.rank as typeof category;
-    switches.forEach(t=>t.setAttribute("aria-pressed",String(t===b)));
+  function select() {
+    if(!home && mode)window.history.replaceState(null,"",rankLink(mode,category));
     drawRanks();
+  }
+  for(const b of ladders)b.onclick=()=>{mode=b.dataset.ladder as Mode;select();};
+  for(const b of switches)b.onclick=()=>{
+    category=b.dataset.rank as Group;
+    mode??=ladders[1].getAttribute("aria-pressed")==="true"?"practice":"ranked";
+    select();
   };
   async function refresh() {
     if(stopped||busy||document.hidden) return;
     clearTimeout(timer);
     busy=true;
     try {
-      const [current,featured]=await Promise.all([board(life.signal), live ? exhibitions() : []]);
+      const [current,featured]=await Promise.all([board(life.signal), history ? exhibitions() : []]);
       if(stopped) return;
       data=current;
       drawRanks();
@@ -162,9 +230,12 @@ export function hub(page:"home"|"battles"|"rankings") {
       if(live) {
         const n=data.live.length;
         const noLive=`<p class="no-live">No battles live now. ${data.paused.length ? `<a href="#battles" class="text-link">${data.paused.length} awaiting turns</a>` : data.waiting ? `${data.waiting} in queue.` : ""}</p>`;
-        const list=home?(n?data.live:[...data.recent,...featured]).slice(0,n?3:2):data.live;
-        write(live,`${home?heading(n):`<h2 class="group-title">Live now · ${n}</h2>`}
-          ${n?"":noLive}<div class="ledger">${list.map(matchRow).join("")}</div>
+        if(home){
+          write(live,homeBattles(data));
+          return;
+        }
+        write(live,`<h2 class="group-title">Live now · ${n}</h2>
+          ${n?"":noLive}<div class="ledger">${data.live.map(m=>matchRow(m)).join("")}</div>
           ${history?`${data.paused.length ? `<h2 class="group-title">Between turns</h2>
             <p class="fine">These battles can resume at any time. No turn deadline.</p><div class="ledger">${data.paused.map(matchRow).join("")}</div>` : ""}
             <h2 class="group-title">Recent results</h2>
@@ -174,7 +245,7 @@ export function hub(page:"home"|"battles"|"rankings") {
     } catch {
       if(stopped) return;
       const offline=`<p class="no-live">Can’t reach the arena. <button class="text-link" data-refresh>Try again</button></p>`;
-      if(live) write(live, (home?heading(0):"")+offline+(await exhibitions()).map(matchRow).join(""));
+      if(live) write(live, (home?heading(0):"")+offline+(history?(await exhibitions()).map(matchRow).join(""):""));
       if(standings) write(standings,offline);
       stage.querySelectorAll<HTMLButtonElement>("[data-refresh]").forEach(b=>b.onclick=refresh);
     } finally {

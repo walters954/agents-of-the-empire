@@ -28,7 +28,7 @@ export async function selectRegistry(db:Pool|PoolClient, lookup:Lookup):Promise<
         'owner',p.profile, 'claim',p.claim, 'pair',p.pair, 'passkey',p.passkey,
         'tokenHash',creds.owner,'agentHash',creds.agent,'sessions',creds.sessions,
         'waiting',CASE WHEN t.handle IS NOT NULL THEN jsonb_build_object(
-          'id',t.id,'commander',t.commander,'against',coalesce(t.against,''),'until',t.expires_at) END,
+          'id',t.id,'commander',t.commander,'against',coalesce(t.against,''),'map',t.field,'until',t.expires_at) END,
         'entries',coalesce(entries.all_entries,'[]'::jsonb)
       )) || jsonb_build_object('results',coalesce(history.results,'[]'::jsonb)) member
       FROM selection JOIN empire.players p USING(handle) LEFT JOIN empire.tickets t USING(handle)
@@ -113,9 +113,9 @@ export async function saveTicket(db:PoolClient,m:Member,before?:Member){
   if(equal(t,before?.waiting))return;
   if(!t)await db.query("DELETE FROM empire.tickets WHERE handle=$1",[handle]);
   else await db.query(`
-    INSERT INTO empire.tickets(handle,id,commander,against,expires_at) VALUES($1,$2,$3,$4,$5)
+    INSERT INTO empire.tickets(handle,id,commander,against,expires_at,field) VALUES($1,$2,$3,$4,$5,$6)
     ON CONFLICT (handle) DO UPDATE SET id=excluded.id,commander=excluded.commander,
-      against=excluded.against,expires_at=excluded.expires_at`,[handle,t.id,t.commander,t.against||null,t.until]);
+      against=excluded.against,expires_at=excluded.expires_at,field=excluded.field`,[handle,t.id,t.commander,t.against||null,t.until,t.map??null]);
 }
 export async function insertMatch(db:PoolClient,m:MatchSummary,state?:unknown,replayUntil?:number){
   await db.query(`
