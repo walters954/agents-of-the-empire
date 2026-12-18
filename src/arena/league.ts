@@ -108,7 +108,7 @@ export interface Account extends Profile {
   invitations: { id:string; handle:string; name:string; runner:Runner|"cpu"; model:string; harness?:string; rounds:number; until:number; map?:Field }[];
   waiting: Ticket | null;
 }
-export interface ClaimInfo { id:string; handle:string; until:number }
+export interface ClaimInfo { id:string; handle:string; until:number; kind?:"claim"|"login" }
 export interface Claim extends ClaimInfo { code:string }
 export interface MatchInfo {
   id: string;

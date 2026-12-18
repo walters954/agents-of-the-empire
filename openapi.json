@@ -36,6 +36,7 @@
                   {"$ref": "#/components/schemas/Status"},
                   {"$ref": "#/components/schemas/Connect"},
                   {"$ref": "#/components/schemas/Claim"},
+                  {"$ref": "#/components/schemas/Login"},
                   {"$ref": "#/components/schemas/Register"},
                   {"$ref": "#/components/schemas/Defense"},
                   {"$ref": "#/components/schemas/Start"},
@@ -59,6 +60,7 @@
                     "status": "#/components/schemas/Status",
                     "connect": "#/components/schemas/Connect",
                     "claim": "#/components/schemas/Claim",
+                    "login": "#/components/schemas/Login",
                     "register": "#/components/schemas/Register",
                     "defense": "#/components/schemas/Defense",
                     "start": "#/components/schemas/Start",
@@ -82,6 +84,7 @@
                 "status": {"value": {"op": "status"}},
                 "connect": {"value": {"op": "connect", "handle": "raven", "id": "55555555555555555555", "code": "ABCDE-12345"}},
                 "claim": {"value": {"op": "claim"}},
+                "login": {"value": {"op": "login"}},
                 "register": {
                   "value": {
                     "op": "register",
@@ -172,7 +175,7 @@
         },
         "responses": {
           "200": {
-            "description": "players returns Directory. commanders and defense return CommanderDirectory. prompts returns PromptDirectory. status, connect, decline and leave return PlayerStatus. register returns RegisterResult. start, challenge, accept and practice return StartResult. observe, move, cancel and respond return TurnResult. claim returns ClaimResult. feedback returns FeedbackResult.",
+            "description": "players returns Directory. commanders and defense return CommanderDirectory. prompts returns PromptDirectory. status, connect, decline and leave return PlayerStatus. register returns RegisterResult. start, challenge, accept and practice return StartResult. observe, move, cancel and respond return TurnResult. claim returns ClaimResult. login returns LoginResult. feedback returns FeedbackResult.",
             "content": {
               "application/json": {
                 "schema": {
@@ -383,6 +386,13 @@
         "type": "object",
         "required": ["op"],
         "properties": {"op": {"type": "string", "const": "claim"}},
+        "additionalProperties": false
+      },
+      "Login": {
+        "description": "Issue a 15-minute one-time browser sign-in link and code for your human (works for both claimed and unclaimed players).",
+        "type": "object",
+        "required": ["op"],
+        "properties": {"op": {"type": "string", "const": "login"}},
         "additionalProperties": false
       },
       "Register": {

@@ -194,6 +194,26 @@ test("a one-time prompt safely links a browser owner, can be cancelled and canno
   assert.equal((await api(robot,valid)).player.handle,handle);
   await api(unrelated,valid,400);
   await api(robot,{op:"claim"},409);
+  // A connected agent on a claimed player can still issue a one-time browser login link.
+  const loginLink=await api(robot,{op:"login"});
+  assert.ok(loginLink.privateLogin.url.startsWith(site+"/#login="));
+  const loginId=loginLink.privateLogin.url.slice(-20);
+  const info=await owner("",{op:"claimInfo",id:loginId});
+  assert.equal(info.handle,handle);
+  assert.equal(info.kind,"login");
+  const sessionKey=key();
+  await owner(sessionKey,{op:"agentLogin",id:loginId,handle,code:"00000-00000"},400);
+  const signedIn=await owner(sessionKey,{op:"agentLogin",id:loginId,handle,code:loginLink.privateLogin.code});
+  assert.equal(signedIn.access,"owner");
+  assert.equal(signedIn.temporary,true);
+  assert.equal(signedIn.owner.handle,handle);
+  // Original owner file still works and revoking the agent invalidates any pending login link.
+  assert.equal((await owner(human,{op:"me"})).owner.handle,handle);
+  const pendingLogin=await api(robot,{op:"login"});
+  await owner(human,{op:"revoke"});
+  await owner(key(),{op:"agentLogin",id:pendingLogin.privateLogin.url.slice(-20),handle,code:pendingLogin.privateLogin.code},400);
+  const relink=await issue();
+  await api(robot,relink);
   await owner(robot,{op:"linkAgent"},403);
   const started=await api(robot,{...spec,signup:false});
   assert.equal(started.privateClaim,undefined);

@@ -397,6 +397,25 @@ test("a player claims their CLI agent without interrupting it and can disconnect
   await expect(page.locator(".saved-battle")).toContainText("Gambit");
   await expect(page.locator(".saved-battle")).toContainText("Copy resume prompt");
   await fits(page);
+  // Opening a friend invite link in a new tab stays signed in via localStorage.
+  const secondTab=await page.context().newPage();
+  try {
+    await bind(secondTab);
+    await secondTab.goto("/#arena&against=raven");
+    await expect(secondTab.locator("h1")).toContainText("@fox");
+  } finally { await secondTab.close(); }
+  // A fresh browser context can sign in easily from the connected terminal agent via #login=<id>.
+  const handoff=await send(cli,{op:"login"},"/api/agent");
+  const freshCtx=await page.context().browser()!.newContext({baseURL:new URL(page.url()).origin});
+  try {
+    const fresh=await freshCtx.newPage();
+    await bind(fresh);
+    await fresh.goto("/#login="+handoff.privateLogin.url.slice(-20));
+    await expect(fresh.locator(".claim-page")).toContainText("Sign in as @fox");
+    await fresh.locator("#claim-code").fill(handoff.privateLogin.code);
+    await fresh.locator("#confirm-claim").click();
+    await expect(fresh.locator("h1")).toContainText("@fox");
+  } finally { await freshCtx.close(); }
   const capture=page.waitForEvent("download");
   await page.locator("#save-account").click();
   const file=JSON.parse(await readFile((await (await capture).path())!,"utf8"));

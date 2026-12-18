@@ -8,14 +8,15 @@ const endpoint = "/api/league";
 const slot = "empire:player:v1";
 interface Login { handle:string; key:string; site:string }
 const pendingSlot=slot+":pending";
-function loginFrom(name:string):Login|undefined{
+function loginFrom(name:string, persist=false):Login|undefined{
   try{
-    const saved=JSON.parse(sessionStorage.getItem(name)||"null");
+    const raw=(persist?localStorage.getItem(name):null) || sessionStorage.getItem(name);
+    const saved=JSON.parse(raw||"null");
     if(saved?.site===location.origin && HANDLE.test(saved.handle) && ACCOUNT_KEY.test(saved.key))return saved;
   }catch{ /* storage disabled */ }
 }
-let user=loginFrom(slot);
-let pending=loginFrom(pendingSlot);
+let user=loginFrom(slot,true);
+let pending=loginFrom(pendingSlot,false);
 function clearPending(){
   pending=undefined;
   try{sessionStorage.removeItem(pendingSlot);}catch{ /* memory only */ }
@@ -33,7 +34,7 @@ export async function recoverOwner(signal:AbortSignal){
     if(!(err instanceof ApiError&&err.status===401))throw err;
   }
 }
-export async function registerOwner(body:{op:"signup"|"claim";handle:string;id?:string;code?:string;keepAgent?:boolean},signal:AbortSignal){
+export async function registerOwner(body:{op:"signup"|"claim"|"agentLogin";handle:string;id?:string;code?:string;keepAgent?:boolean},signal:AbortSignal){
   const handle=body.handle;
   const key=pending?.handle===handle?pending.key:"emp_"+newToken();
   pending={handle,key,site:location.origin};
@@ -57,11 +58,13 @@ export async function registerOwner(body:{op:"signup"|"claim";handle:string;id?:
 export function signIn(handle:string,key:string) {
   clearPending();
   user={handle,key,site:location.origin};
+  try { localStorage.setItem(slot,JSON.stringify(user)); } catch { /* memory only */ }
   try { sessionStorage.setItem(slot,JSON.stringify(user)); } catch { /* memory only */ }
 }
 export function signOut() {
   clearPending();
   user=undefined;
+  try { localStorage.removeItem(slot); } catch { /* memory only */ }
   try { sessionStorage.removeItem(slot); } catch { /* memory only */ }
 }
 export const player = () => user?.handle;

@@ -137,7 +137,7 @@ export function deploy(params:URLSearchParams) {
                 '<p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>'}
             </section>
             ${!opponent||saved?`<a class="text-link" id="use-agent" href="#${back}">Use your own agent ${icon("right",11)}</a>`:""}
-            ${saved&&!account.passkey&&!account.temporary?`<p class="fine">Sign-in lasts for this tab. <button type="button" class="text-link" id="backup-player">Download account file</button> to return later.</p>`:""}
+            ${saved&&!account.passkey&&!account.temporary?`<p class="fine">Sign-in stays on this browser. <button type="button" class="text-link" id="backup-player">Download account file</button> to sign in elsewhere.</p>`:""}
           </div>
         </div>
         ${reconnect?`<p class="fine">Your commander is ${active?"in a battle":"already queued"}. Reconnect to play when it’s your turn.</p>`:saved?"":`

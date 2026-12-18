@@ -427,35 +427,47 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
   return true;
 }
 
-function claimTarget(r:Registry, ref:unknown, now:number) {
+function claimTarget(r:Registry, ref:unknown, now:number, mode:"claim"|"login"|"any"="claim") {
   if(typeof ref!=="string"||!BATTLE_ID.test(ref))throw invalidClaim();
   const m=r.members.find(m=>m.claim?.id===ref);
-  if(!m?.claim || m.tokenHash || m.claim.until<=now || m.claim.attempts<=0) throw invalidClaim();
+  if(!m?.claim || m.claim.until<=now || m.claim.attempts<=0) throw invalidClaim();
+  if(mode==="claim" && m.tokenHash) throw invalidClaim();
+  if(mode==="login" && (!m.tokenHash || !m.agentHash)) throw invalidClaim();
+  if(mode==="any" && m.tokenHash && !m.agentHash) throw invalidClaim();
   return m;
 }
 
 async function ownership(store:Store,d:Message,digest:string,now:number) {
-  if(d.op==="claimStart") {
+  if(d.op==="claimStart" || d.op==="loginStart") {
     return change(store,{digest},r=>{
       const m=authenticated(r,digest,now);
       if(!m)throw expired();
-      if(m.tokenHash)throw new ApiError(409,"This player already has an owner.");
-      return {result:issueClaim(m,now),save:true};
+      if(d.op==="claimStart") {
+        if(m.tokenHash)throw new ApiError(409,"This player already has an owner.");
+        return {result:{...issueClaim(m,now),kind:"claim" as const},save:true};
+      }
+      if(m.agentHash!==digest)throw new ApiError(403,"Use a connected agent credential to issue a browser login link.");
+      return {result:{...issueClaim(m,now),kind:m.tokenHash?"login" as const:"claim" as const},save:true};
     });
   }
-  // A new owner key is generated in the human's browser. The CLI never
-  // learns it. A failed attempt and a successful claim both commit by CAS.
+  const isLogin=d.op==="agentLogin";
+  // A new browser key is generated in the human's browser. The CLI never
+  // learns it. A failed attempt and a successful handoff both commit by CAS.
   const result=await change<Account|null>(store,{digest,claim:typeof d.id==="string"?d.id:undefined,account:true},r=>{
-    const m=claimTarget(r,d.id,now);
+    const m=claimTarget(r,d.id,now,isLogin?"login":"claim");
     if(authenticated(r,digest,now))throw new ApiError(409,"Use a fresh owner credential.");
     const code=typeof d.code==="string"?normalizeClaim(d.code):"";
     if(d.handle!==m.owner.handle || !CLAIM_CODE.test(code) || hash(m.claim!.id+code)!==m.claim!.digest) {
       if(--m.claim!.attempts===0)delete m.claim;
       return {result:null,save:true};
     }
-    if(typeof d.keepAgent!=="boolean")throw new ApiError(400,"Choose whether the agent may continue playing.");
-    m.tokenHash=digest;
-    if(!d.keepAgent)delete m.agentHash;
+    if(isLogin) {
+      m.sessions=[...(m.sessions||[]).filter(s=>s.until>now),{digest,until:now+86_400_000}].slice(-5);
+    } else {
+      if(typeof d.keepAgent!=="boolean")throw new ApiError(400,"Choose whether the agent may continue playing.");
+      m.tokenHash=digest;
+      if(!d.keepAgent)delete m.agentHash;
+    }
     delete m.claim;
     return {result:account(r,m,now,digest),save:true};
   });
@@ -616,8 +628,8 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
   if(d.op==="players")return store.league?store.league.directory(d):directory((await registry(store)).value,d);
   if(d.op==="decline"||d.op==="leave")return cancelTicket(store,d,auth,now,"league");
   if(d.op==="claimInfo") {
-    const m=claimTarget((await registry(store,{claim:typeof d.id==="string"?d.id:undefined})).value,d.id,now);
-    return {id:m.claim!.id,handle:m.owner.handle,until:m.claim!.until} satisfies ClaimInfo;
+    const m=claimTarget((await registry(store,{claim:typeof d.id==="string"?d.id:undefined})).value,d.id,now,"any");
+    return {id:m.claim!.id,handle:m.owner.handle,until:m.claim!.until,...(m.tokenHash&&{kind:"login" as const})} satisfies ClaimInfo;
   }
   if (d.op === "profile" || d.op === "commander") {
     const {value:r} = await registry(store,{handles:[handleOf(d.handle)],commander:typeof d.id==="string"?d.id:undefined,account:true});
@@ -629,7 +641,7 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
       recent: history(r,owner,now).filter(match => match.agents.A.id === d.id || match.agents.B.id === d.id) } satisfies CommanderPage;
   }
   const tokenHash = digestOf(auth);
-  if(d.op==="claimStart" || d.op==="claim")return ownership(store,d,tokenHash,now);
+  if(d.op==="claimStart" || d.op==="claim" || d.op==="loginStart" || d.op==="agentLogin")return ownership(store,d,tokenHash,now);
   if(d.op==="linkAgent") return change(store,{digest:tokenHash},r=>{
     const m=requireOwner(r,tokenHash,now);
     if(m.agentHash)throw new ApiError(409,"Disconnect the existing agent before linking a new one.");
@@ -670,7 +682,7 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
         if(typeof d.key!=="string" || !ACCOUNT_KEY.test(d.key) || authenticated(r,hash(d.key),now))
           throw new ApiError(400,"Generate a fresh agent credential.");
         m.agentHash=hash(d.key);
-      } else if(d.op==="revoke") delete m.agentHash;
+      } else if(d.op==="revoke") { delete m.agentHash; delete m.claim; }
       delete m.pair;
       save=true;
     }

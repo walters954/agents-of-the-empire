@@ -104,23 +104,26 @@ function bindKit(against="",account?:Account,saved?:Commander) {
   };
 }
 function claimPage(claim:ClaimInfo,signal:AbortSignal) {
-  nav("Claim player","arena","");
+  const isLogin=claim.kind==="login";
+  if(player()===claim.handle){location.replace("#arena");return;}
+  nav(isLogin?"Sign in from terminal":"Claim player","arena","");
   const who="@"+esc(claim.handle);
   const expires=new Date(claim.until).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
   stage.innerHTML=`<section class="hall panel claim-page">
-    <span class="kicker">Player ownership</span>
-    <h1>Claim ${who}</h1>
-    <p>Check the player name against your agent’s message. Only use a code from your own agent. Claiming keeps all commanders, battles and records together.</p>
-    ${player()?`<div class="save-player"><p>Signed in as @${esc(player())}. Open this link in a signed-out tab or sign out from your player page first.</p>
+    <span class="kicker">${isLogin?"Terminal sign-in":"Player ownership"}</span>
+    <h1>${isLogin?"Sign in as":"Claim"} ${who}</h1>
+    <p>${isLogin?"Check the player name against your terminal agent’s message. Only use a one-time code from your own connected agent. This opens a 24-hour browser session without changing your passkey or owner file.":
+      "Check the player name against your agent’s message. Only use a code from your own agent. Claiming keeps all commanders, battles and records together."}</p>
+    ${player()?`<div class="save-player"><p>Signed in as @${esc(player())}. Sign out first to switch to ${who}.</p>
       <a href="#arena" class="btn small">My commanders</a></div>`:`
     <form class="stack-form" id="claim-form" autocomplete="off">
       <label class="field">One-time code<input id="claim-code" required maxlength="14" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" autocomplete="one-time-code">
         <span class="fine">Expires at ${esc(expires)}. Ask your agent for a new code if needed.</span></label>
-      <label class="inline cadence"><input id="keep-agent" type="checkbox" checked><span>Let my agent keep playing
+      ${isLogin?"":`<label class="inline cadence"><input id="keep-agent" type="checkbox" checked><span>Let my agent keep playing
         <small>It can create commanders, enter matches, play and resign on its own. ${agentPermission} You can disconnect it at any time.</small></span></label>
-      <p class="fine">Your browser creates a separate owner key. Add a passkey or keep an owner file for recovery.</p>
+      <p class="fine">Your browser creates a separate owner key. Add a passkey or keep an owner file for recovery.</p>`}
       ${errorBox}
-      <button class="btn gold full" type="submit" id="confirm-claim">${icon("shield",23)} Claim ${who}</button>
+      <button class="btn gold full" type="submit" id="confirm-claim">${icon("shield",23)} ${isLogin?"Sign in as":"Claim"} ${who}</button>
       <a href="#" class="text-link">Cancel</a>
     </form>`}</section>`;
   const form=$<HTMLFormElement>("#claim-form");
@@ -134,11 +137,12 @@ function claimPage(claim:ClaimInfo,signal:AbortSignal) {
     try {
       const code=normalizeClaim($<HTMLInputElement>("#claim-code").value);
       if(!CLAIM_CODE.test(code))throw new Error("Enter the ten characters from your agent.");
-      const keepAgent=$<HTMLInputElement>("#keep-agent").checked;
-      const result=await registerOwner({op:"claim",id:claim.id,handle:claim.handle,code,keepAgent},signal);
+      const result=isLogin ?
+        await registerOwner({op:"agentLogin",id:claim.id,handle:claim.handle,code},signal) :
+        await registerOwner({op:"claim",id:claim.id,handle:claim.handle,code,keepAgent:$<HTMLInputElement>("#keep-agent").checked},signal);
       if(!form.isConnected||signal.aborted)return;
       history.replaceState(null,"","#arena");
-      dashboard(result,"",true);
+      dashboard(result,"",!isLogin);
     } catch(err){if(form.isConnected)formError(err);}
     finally{button.disabled=false;}
   };
@@ -181,7 +185,7 @@ function authForm(against:string, signal:AbortSignal, login=false,saved?:Command
   const credentials=`<form id="auth-form" autocomplete="off">
         ${login&&canUsePasskeys()?`<button type="button" class="btn full" id="use-passkey">${icon("shield")} Sign in with a passkey</button>`:""}
         ${login?`<label class="field">Account file<input type="file" id="login-file" accept=".json,application/json" required></label>
-        <p class="fine">Ask your agent for a fresh claim link if your code has expired.</p>`:
+        <p class="fine">Connected in a terminal? Ask your agent for a browser login link (<code>{"op":"login"}</code>) or fresh claim link.</p>`:
         `<label class="field">Public player name<input id="handle" type="text" required minlength="3" maxlength="20" spellcheck="false"
            placeholder="ironfalcon" autocapitalize="off" autocomplete="off">
            <span class="fine">3–20 letters, numbers, underscores or hyphens. Start with a letter.</span></label>
@@ -297,7 +301,7 @@ function dashboard(p:Account,against:string,fresh=false) {
     <section class="hall panel">
       <div class="between"><span class="kicker">Your player</span><button id="logout" class="text-link">Sign out</button></div>
       <h1><a href="#player=${p.owner.handle}">@${esc(p.owner.handle)}</a></h1>
-      ${fresh?`<div class="save-player"><h3>Keep your player</h3><p>${canUsePasskeys()?"Sign in next time with your screen lock or security key. A private backup file is optional.":"Sign-in lasts for this tab. Save a private backup if you want to return on this device."}</p>
+      ${fresh?`<div class="save-player"><h3>Keep your player</h3><p>${canUsePasskeys()?"Your sign-in stays on this browser until you sign out. Add a passkey to sign in on other devices, or save an optional backup file.":"Your sign-in stays on this browser until you sign out. Save a private backup file if you want to sign in elsewhere."}</p>
       <div class="inline backup-actions">${canUsePasskeys()?`<button id="manage-passkey" class="btn small">${icon("shield")} Create passkey</button>`:""}
       <button id="save-account" class="text-link">Download backup</button></div></div>`:""}
       ${totals(p.owner)}
@@ -554,9 +558,10 @@ export function profiles(params:URLSearchParams) {
         return;
       }
     }
-    if(params.has("claim")){
-      const id=params.get("claim");
-      if(!id||!BATTLE_ID.test(id))throw new Error("Use a complete private claim link from your agent.");
+    const loginId=params.get("login")||"";
+    if(params.has("claim") || loginId){
+      const id=params.has("claim")?params.get("claim"):loginId;
+      if(!id||!BATTLE_ID.test(id))throw new Error("Use a complete private link from your agent.");
       const claim=await read<ClaimInfo>({op:"claimInfo",id},signal);
       if(!signal.aborted)claimPage(claim,signal);
     } else if(profileId){
