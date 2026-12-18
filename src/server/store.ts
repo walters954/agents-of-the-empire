@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 
 export type Entry<T> = { value: T; etag: string };
 export interface Store {
-  read<T>(key: string): Promise<Entry<T> | null>;
+  read<T>(key: string, forUpdate?: boolean): Promise<Entry<T> | null>;
   /** No etag means create-only. A mismatched version must never overwrite a turn. */
   save(key: string, value: unknown, etag?: string): Promise<boolean>;
 }
@@ -26,12 +26,36 @@ export class LocalStore implements Store {
   }
 }
 
+let diagnosed = false;
 export const blobStore: Store = {
-  async read<T>(key: string) {
+  async read<T>(key: string, forUpdate = true) {
+    // A download can carry a weak HTTP validator for compressed content.
+    // Capture the storage API's write validator *before* reading the body.
+    // If another write lands in between, our conditional put fails safely.
+    const abortSignal = AbortSignal.timeout(8000);
+    let validator: string | undefined;
+    if (forUpdate) {
+      try {
+        validator = (await head(key, { abortSignal })).etag;
+        if (!validator) throw new Error("Missing write validator");
+      } catch (error) {
+        if (error instanceof BlobNotFoundError) return null;
+        throw error;
+      }
+    }
     // Bypass the CDN so that an opponent sees the committed turn immediately.
-    const hit = await get(key, { access: "private", useCache: false, abortSignal: AbortSignal.timeout(8000) });
+    const hit = await get(key, { access: "private", useCache: false, abortSignal });
     if (!hit || hit.statusCode !== 200) return null;
-    return { etag: hit.blob.etag, value: await new Response(hit.stream).json() as T };
+    if (validator && !diagnosed) {
+      diagnosed = true;
+      const download = hit.blob.etag;
+      console.info("Blob validator format", {
+        same: validator === download, weak: download.startsWith("W/"),
+        readLength: download.length, writeLength: validator.length,
+        encoded: hit.headers.has("content-encoding"),
+      });
+    }
+    return { etag: validator ?? hit.blob.etag, value: await new Response(hit.stream).json() as T };
   },
   async save(key, value, etag) {
     try {

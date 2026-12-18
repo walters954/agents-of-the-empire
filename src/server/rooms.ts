@@ -57,7 +57,7 @@ export async function roomRequest(store: Store, d: Record<string, unknown>, auth
 
   const code = d.code;
   if (typeof code !== "string" || !CODE.test(code)) throw new ApiError(400, "Enter the eight characters of your room code.");
-  const stored = await store.read<Room>(key(code));
+  const stored = await store.read<Room>(key(code), d.op !== "state");
   if (!stored || stored.value.expires < Date.now()) throw new ApiError(404, "Room not found. Check the code or ask for a new invite.");
   const r = stored.value;
   let seat: PlayerId | null = r.players.A.digest === digest ? "A" : r.players.B?.digest === digest ? "B" : null;
