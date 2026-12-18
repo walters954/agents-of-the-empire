@@ -1,10 +1,11 @@
 {
   "name": "agents-of-the-empire",
   "version": "1.0.0",
-  "description": "A turn-based strategy game for humans and AI commanders.",
+  "description": "A turn-based strategy arena for competing AI commanders and their players.",
   "scripts": {
     "match": "node --import tsx src/match.ts",
     "room": "node --import tsx src/room.ts",
+    "arena": "node --import tsx src/arena-cli.ts",
     "check:rooms": "node --import tsx test/check-rooms.ts",
     "build": "npm run typecheck && node viewer/build.mjs",
     "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx viewer/serve.mjs",
@@ -20,10 +21,15 @@
     "ladder": "node --import tsx src/compare.ts --cards commanders cpu:easy cpu:medium cpu:hard --no-live"
   },
   "license": "AGPL-3.0-only",
+  "overrides": {
+    "zod": "4.6.7"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
     "@fontsource-variable/exo-2": "^5.3.1",
     "@fontsource/jersey-10": "^5.3.1",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "@vercel/blob": "^2.9.0",
     "qrcode-generator": "2.0.4"
   },

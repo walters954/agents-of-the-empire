@@ -5,7 +5,7 @@ import { makeCommander, type CommanderConfig } from "./commanders.ts";
 import { loadCard } from "./cards.ts";
 import { applyPreset } from "./presets.ts";
 import { activeSide } from "./arena/match.ts";
-import { ApiError, CODE, newToken, normalizeCode, post, prettyCode, type Capabilities, type RoomView } from "./arena/protocol.ts";
+import { ApiError, CODE, newToken, normalizeCode, post, prettyCode, type RoomView } from "./arena/protocol.ts";
 import { propose, type Proposal } from "./arena/commander.ts";
 import { encodeArchive } from "./arena/replay-link.ts";
 
@@ -22,9 +22,8 @@ const { values } = parseArgs({
 });
 
 const usage = `npm run room -- --create [--cpu medium] [--field valley|pass|reach] [--rounds 15|25|40]
-npm run room -- --join CODE [--card path.json | --backend claude-cli|codex-cli|compatible|gateway|anthropic|shared | --cpu easy|medium|hard]
+npm run room -- --join CODE [--card path.json | --backend claude-cli|codex-cli|compatible|gateway|anthropic | --cpu easy|medium|hard]
 Use --backend compatible --model NAME with COMMANDER_BASE_URL for a personal model server.
-Use --backend shared for the host's model and daily allowance, when available.
 Add --fallback easy|medium|hard to let a free computer finish after a commander error.
 Add --replay to print a shareable recording with both army names and completed moves.
 Add --url https://your-host to play online or use --join with the full invitation link.
@@ -43,15 +42,6 @@ function commanderConfig(): CommanderConfig {
     level: cpu, model: values.model,
     prompt: values.prompt || "Build a strong economy, then attack the enemy HQ with a group of soldiers.",
   };
-}
-
-async function sharedModel(url: URL) {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(12_000) });
-  const caps: Capabilities | null = response.ok ? await response.json() : null;
-  if (!caps?.sharedModel || !caps.rooms) {
-    throw new Error("Shared access is off on this server. Use --cpu medium or your own model. No seat was taken.");
-  }
-  return caps.sharedModel;
 }
 
 async function replayLink(state: RoomView, origin: string) {
@@ -73,14 +63,10 @@ async function play() {
   if (link && link.origin !== url.origin) throw new Error("The invitation and --url must be on the same host.");
   if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
     throw new Error("Use an HTTPS room URL or localhost.");
-  const shared = values.backend === "shared";
-  if (shared && (values.card || values.model || values.cpu))
-    throw new Error("The host chooses the shared model. Omit --model, --card and --cpu.");
   const fallback = values.fallback;
   if (fallback !== undefined && fallback !== "easy" && fallback !== "medium" && fallback !== "hard")
     throw new Error("Choose easy, medium or hard for --fallback.");
-  const config = shared ? null : commanderConfig();
-  const label = shared ? `Shared [${await sharedModel(url)}]` : "";
+  const config = commanderConfig();
   const token = newToken();
   const call = async (body: {op:string; [key:string]:unknown}) => {
     // Joining with the same token and committing the same room version
@@ -95,18 +81,18 @@ async function play() {
       }
     }
   };
-  let commander = config && makeCommander(config);
+  let commander = makeCommander(config);
   let usingFallback = false;
   let reason = "CLI stopped", winner = "draw";
   try {
-    const suggested = [...(config?.name ?? "Shared AI").replace(/[^\p{L}\p{N} ._'-]/gu,"").trim()].slice(0,22).join("");
+    const suggested = [...config.name.replace(/[^\p{L}\p{N} ._'-]/gu,"").trim()].slice(0,22).join("");
     const player = { name: values.name || suggested || "Commander", control: "CLI" };
     const room = await call(values.create
       ? { op: "create", player, options: { rounds: Number(values.rounds), field: values.field } }
       : { op: "join", code: invite, player });
     if (!room) throw new Error("Missing room response.");
     const { code, seat } = room;
-    console.log(`Room ${prettyCode(code)} · ${url.origin}/#room=${code} · ${seat} as ${commander?.label ?? label}`);
+    console.log(`Room ${prettyCode(code)} · ${url.origin}/#room=${code} · ${seat} as ${commander.label}`);
     let state = room;
     let plan = "";
     while (!state.game.winner) {
@@ -119,9 +105,7 @@ async function play() {
       try {
         // Model requests are intentionally outside the network retry loop.
         // An interrupted reply can already have consumed a paid request.
-        proposal = commander ? await propose(commander, state, plan) :
-          await post<Proposal>({op:"model", provider:"shared", code, version:state.version,
-            mission:values.prompt, plan}, token, url.href, AbortSignal.timeout(48_000));
+        proposal = await propose(commander, state, plan);
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
           state = (await call({ op:"state", code }))!;
@@ -136,8 +120,6 @@ async function play() {
         continue;
       }
       plan = proposal.plan;
-      if (proposal.sharedRemaining !== undefined)
-        console.log(`Shared allowance · up to ${proposal.sharedRemaining} more requests today`);
       console.log(`Round ${state.game.turn} · ${seat} · ${proposal.actions.length} moves · ${proposal.thoughts}`);
       await delay(Math.max(0, Number(values.delay)));
       try {

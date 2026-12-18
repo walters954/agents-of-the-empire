@@ -11,8 +11,6 @@ export interface Session {
   token?: string;
   room?: RoomView;
   battle?: Battle;
-  needsOpponent?: boolean;
-  reconnectModel?: boolean;
   createdAt: string;
   seed: number;
 }
@@ -76,7 +74,7 @@ export function saveSession(s: Session) {
     } else if (s.battle && !s.battle.game.winner) {
       sessionStorage.setItem(localId, JSON.stringify({
         mode: s.mode, options: s.options, battle: s.battle, createdAt: s.createdAt, seed: s.seed,
-        names: s.names, drivers: { A: safe(s.drivers.A), B: s.needsOpponent ? null : safe(s.drivers.B) },
+        names: s.names, drivers: { A: safe(s.drivers.A), B: safe(s.drivers.B) },
       }));
     } else sessionStorage.removeItem(localId);
   } catch { /* Quota exceeded or storage disabled */ }
@@ -89,11 +87,9 @@ export function restore(): Session | null {
     const match = JSON.parse(sessionStorage.getItem(localId) || "null");
     if (!match || match.battle?.game?.winner) return null;
     const read = (p: PlayerId) => match.drivers[p] ? { ...manual(), ...match.drivers[p] } :
-      p === "B" && match.mode === "solo" ? bot() : manual();
+      { ...manual(), mode: "AI model" };
     return {
       ...match, drivers: { A: read("A"), B: read("B") },
-      needsOpponent: match.mode === "solo" && !match.drivers.B,
-      reconnectModel: !match.drivers.A || (match.mode === "pass" && !match.drivers.B),
     };
   } catch { return null; }
 }

@@ -18,7 +18,6 @@ const cliChoices = {
   claude: ["Claude Code", "--backend claude-cli", "Runs your signed-in Claude Code CLI. Each turn uses your own plan."],
   compatible: ["My model server", "--backend compatible", "Set COMMANDER_MODEL and, if needed, COMMANDER_BASE_URL and COMMANDER_API_KEY in your terminal. The default server is Ollama on localhost."],
   gateway: ["Your AI Gateway key", "--backend gateway --model anthropic/claude-haiku-4.5", "Set AI_GATEWAY_API_KEY in your terminal. Requests use your Gateway credits."],
-  shared: ["Shared AI", "--backend shared", "Uses the host’s shared model allowance."],
 } as const;
 
 export function cliInvite(code: string) {
@@ -28,7 +27,7 @@ export function cliInvite(code: string) {
     <p class="fine">Run this from the <a href="https://github.com/walters954/prompt-commanders#play-from-the-terminal" target="_blank" rel="noopener">game source</a> to take the open seat.</p>
     <div class="cli-select">
       <select aria-label="CLI commander">${Object.entries(cliChoices).map(([key,[name]]) =>
-        `<option value="${key}" ${key === "shared" ? "disabled" : ""}>${esc(name)}</option>`).join("")}</select>
+        `<option value="${key}">${esc(name)}</option>`).join("")}</select>
       <button class="btn small" type="button" id="copy-command">${icon("copy",15)} Copy</button>
     </div>
     <code></code>
@@ -52,11 +51,6 @@ export function bindCliInvite() {
     code.textContent = `npm run room -- --url ${location.origin} --join ${details.dataset.code} ${args}${fallback}`;
     $("#cli-hint",details).textContent = hint;
   };
-  ready.then(() => {
-    const shared = $<HTMLOptionElement>('option[value="shared"]',details);
-    shared.disabled = !caps.sharedModel;
-    if (!caps.sharedModel) shared.textContent = "Shared AI · Coming soon";
-  });
   select.onchange = backup.onchange = render;
   render();
   $("#copy-command",details).onclick = async () => {
@@ -121,14 +115,14 @@ export function previewMap(field: Field) {
   }
 }
 
-const title = { solo: "Single Player", pass: "Pass & Play", host: "Create Room", join: "Join Room" };
+const title = { solo: "Practice", pass: "Pass & Play", host: "Create Room", join: "Join Room" };
 
 export function setup(mode: LobbyMode, start: Start, code = "") {
   const isLocal = mode === "solo" || mode === "pass";
   const isJoin = mode === "join";
   const me = isJoin ? "B" : "A";
   const options: Options = { field: "valley", rounds: 25 };
-  const drivers = { A: manual(), B: mode === "solo" ? bot() : manual() };
+  const drivers = { A: mode === "pass" ? manual() : bot(), B: mode === "pass" ? manual() : bot() };
   const names = { A: "Azure Guard", B: "Ember Legion" };
   const general = (p: PlayerId) => {
     const ai = mode === "solo" && p === "B";
@@ -175,7 +169,7 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
       controls(p);
     }, foe);
     choices<Driver["mode"]>(`#control-${p} > .segmented`, m => {
-      if (m === "AI model") { controls(p); void edit({ ...d, mode: m, provider: d.mode === m ? d.provider : caps.sharedModel ? "shared" : "gateway" }); }
+      if (m === "AI model") { controls(p); void edit({ ...d, mode: m, provider: d.mode === m ? d.provider : "gateway" }); }
       else { drivers[p] = m === "Built-in" ? bot(d.level) : manual(); controls(p); }
     });
     if (foe && d.mode === "Built-in") choices(`#control-${p} .skill`, (level: Driver["level"]) => d.level = level);
@@ -271,9 +265,7 @@ export async function resume(code: string, start: Start) {
       return;
     }
     const driver = roomDriver(room);
-    start(online(room, token, driver ?? manual()));
-    if (!driver && !room.game.winner)
-      toast("Reconnected in manual mode. Choose your model again to resume AI play.", 6000);
+    start(online(room, token, driver ?? { ...manual(), mode:"AI model" }));
   } catch (error) {
     if (!panel.isConnected) return;
     if (error instanceof ApiError && [403,404].includes(error.status)) forgetRoom(code);

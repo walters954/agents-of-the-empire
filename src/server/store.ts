@@ -5,7 +5,7 @@ export type Entry<T> = { value: T; etag: string };
 export interface Store {
   read<T>(key: string, forUpdate?: boolean): Promise<Entry<T> | null>;
   /** No etag means create-only. A mismatched version must never overwrite a turn. */
-  save(key: string, value: unknown, etag?: string): Promise<boolean>;
+  save(key: string, value: unknown, etag?: string, lifetime?: "day" | "permanent"): Promise<boolean>;
 }
 
 // A plain Node server runs all games in one process. Never use a process
@@ -17,11 +17,12 @@ export class LocalStore implements Store {
     if (!hit || hit.expires < Date.now()) return null;
     return { etag: hit.etag, value: structuredClone(hit.value) as T };
   }
-  async save(key: string, value: unknown, etag?: string) {
+  async save(key: string, value: unknown, etag?: string, lifetime: "day" | "permanent" = "day") {
     for (const [k, v] of this.data) if (v.expires < Date.now()) this.data.delete(k);
     if (this.data.get(key)?.etag !== etag) return false;
     if (!etag && this.data.size >= 3000) throw new Error("Room capacity reached");
-    this.data.set(key, { etag: randomUUID(), value: structuredClone(value), expires: Date.now() + 86_400_000 });
+    const expires = lifetime === "permanent" ? Infinity : Date.now() + 86_400_000;
+    this.data.set(key, { etag: randomUUID(), value: structuredClone(value), expires });
     return true;
   }
 }
@@ -61,11 +62,12 @@ export const blobStore: Store = {
       throw error;
     }
   },
-  async save(key, value, etag) {
+  async save(key, value, etag, lifetime = "day") {
     try {
       await put(key, JSON.stringify(value), {
         access: "private", contentType: "application/json", addRandomSuffix: false,
-        allowOverwrite: !!etag, ifMatch: etag, ttlDays: 1, abortSignal: AbortSignal.timeout(8000),
+        allowOverwrite: !!etag, ifMatch: etag, ...(lifetime === "day" && { ttlDays: 1 }),
+        abortSignal: AbortSignal.timeout(8000),
       });
       return true;
     } catch (error) {

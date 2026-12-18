@@ -1,6 +1,7 @@
 node_modules/
 replays/
 results/
+.arena-local/
 .env
 .env.*
 !.env.example

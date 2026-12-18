@@ -60,7 +60,7 @@
 .driver { font-size: 14px; display: flex; align-items: center; gap: 8px; border: 1px solid #485985; background: #111934; padding: 8px 11px; border-radius: 6px; color: var(--gold); }
 .driver span { color: #dde6ff; font-weight: 640; flex: 1; text-align: left; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .driver small { font-size: 12px; color: #d4dbf1; }
-.driver:hover:not(:disabled), .chip:hover:not(:disabled) { border-color: var(--gold); color: #ffdc8b; }
+.chip:hover:not(:disabled) { border-color: var(--gold); color: #ffdc8b; }
 #selection { display: flex; flex-direction: column; gap: 14px; }
 .select-head { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 50px; }
 .piece-summary { display: flex; align-items: center; gap: 9px; }

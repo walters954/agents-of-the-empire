@@ -42,8 +42,7 @@ export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId
     const workers = units.filter(u => u.kind === "worker").length;
     const enemy = me !== p && !finished && !watching;
     const role = s.mode === "pass" ? "Player " + (p === "A" ? 1 : 2) : me === p ? "You" : s.room ? "Opponent" :
-      s.needsOpponent ? "AI · Paused" : s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` :
-      s.drivers.B.provider === "shared" ? "AI · Shared" : "AI · Your key";
+      s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : s.drivers.B.key ? "AI · Your key" : "AI · Paused";
     return `<div class="inset team ${p} ${p===actor && !finished ? "turn" : ""}">
       <div class="team-inner">${portrait(p)}<div class="team-name"><span>${esc(role)}</span>
         <h3 title="${esc(s.names[p])}">${esc(s.names[p])}</h3>
@@ -210,12 +209,12 @@ export function reviewPlan(actions: Action[], before: GameState, after: GameStat
   }
 }
 
-export function driveBar(d: Driver, enabled: boolean) {
-  return `<button class="driver" id="switch" ${enabled ? "" : "disabled"} title="Change commander">
+export function driveBar(d: Driver) {
+  return `<div class="driver" id="controller" title="Fixed for this battle">
     ${icon(d.mode === "Manual" ? "helm" : "sparkle", 23)}
-    <span>${d.mode === "Manual" ? "Manual" : esc(description(d))}</span>
-    <small>Change</small>${icon("settings", 15)}
-  </button>`;
+    <span>${d.mode === "Manual" ? "Manual" : esc(description(d) || "AI model")}</span>
+    <small>Locked</small>
+  </div>`;
 }
 
 export function automated(d: Driver, cp: number, auto: boolean, order: string, notice: string, watching: boolean, usage: string) {
@@ -299,13 +298,12 @@ export function handover(p: PlayerId, name: string, fn: () => void) {
   $("#reveal").onclick = fn;
 }
 
-export function matchMenu(s: Session, me: PlayerId, resign: () => void, changeOpponent: () => void, watching?: boolean) {
+export function matchMenu(s: Session, me: PlayerId, resign: () => void, watching?: boolean) {
   dialog("Battle menu", `<p>${esc(s.names[me])} vs ${esc(s.names[other(me)])}</p>
     <div class="menu-stack">
     <button class="btn gold" id="resume-game">Return to battle</button>
     <button class="btn" id="open-guide">How to play</button>
     ${watching === undefined ? "" : `<button class="btn" id="watch">${watching ? "Show fog of war" : "Watch both armies"}</button>`}
-    ${s.mode === "solo" ? `<button class="btn" id="opponent">Change opponent</button>` : ""}
     <button class="btn" id="menu-home">Save &amp; exit</button>
     <button class="text-link" id="resign">Resign match</button>
     </div><p class="fine">${s.room ? "Return in this tab within 24 hours. The other player can keep playing their turn." :
@@ -313,5 +311,4 @@ export function matchMenu(s: Session, me: PlayerId, resign: () => void, changeOp
   $("#resume-game").onclick = () => modal.close();
   $("#menu-home").onclick = () => { modal.close(); location.hash = ""; };
   $("#resign").onclick = resign;
-  if ($("#opponent")) $("#opponent").onclick = changeOpponent;
 }

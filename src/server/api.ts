@@ -1,15 +1,15 @@
 import { object } from "../arena/match.ts";
 import { ApiError, type Capabilities } from "../arena/protocol.ts";
-import { modelTurn, sharedConfig } from "./ai.ts";
+import { modelTurn } from "./ai.ts";
 import { roomRequest } from "./rooms.ts";
 import type { Store } from "./store.ts";
 
 const MAX_BYTES = 96 * 1024;
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
-const send = (data: unknown, status = 200) => data === null ?
+export const send = (data: unknown, status = 200) => data === null ?
   new Response(null, { status: 204, headers }) : Response.json(data, { status, headers });
 
-async function payload(req: Request) {
+export async function payload(req: Request) {
   if (req.headers.get("content-type")?.split(";")[0].trim() !== "application/json")
     throw new ApiError(415, "Expected a JSON request.");
   if (!req.body) throw new ApiError(400, "Missing request body.");
@@ -33,26 +33,27 @@ async function payload(req: Request) {
   throw new ApiError(400, "Invalid request format.");
 }
 
-// A cheap per-instance burst guard. Shared AI spend has a separate durable cap.
-function throttle() {
+// Per-instance burst guard. No provider credentials are read from the server environment.
+export function throttle() {
   const buckets = new Map<string, number>();
   let minute = 0;
   return (ip: string, op: unknown) => {
     const now = Math.floor(Date.now() / 60000);
     if (now !== minute) { buckets.clear(); minute = now; }
-    const kind = op === "create" || op === "join" || op === "model" ? op : "room";
+    const kind = op === "signup" || op==="loginOptions" || op==="registerOptions" ? "create" :
+      op === "claimStart" || op === "claim" || op === "claimInfo" ? "claim" :
+      op === "think" ? "model" : op === "create" || op === "join" || op === "model" ? op : "room";
     const k = `${ip}/${kind}`;
     const used = (buckets.get(k) || 0) + 1;
     buckets.set(k, used);
-    if (used > ({ create: 10, join: 25, model: 30, room: 180 }[kind]))
+    if (used > ({ create: 10, join: 25, model: 30, claim:20, room: 180 }[kind]))
       throw new ApiError(429, "Too many requests. Try again in a minute.");
   };
 }
 
-export function createApi(store: Store | null, local = false, env: NodeJS.ProcessEnv = process.env, request = fetch) {
+export function createApi(store: Store | null, local = false, request = fetch) {
   const limit = throttle();
-  const shared = store && sharedConfig(env);
-  const config: Capabilities = { rooms: !!store, sharedModel: shared?.model ?? null, local };
+  const config: Capabilities = { rooms: !!store, local };
   return async function handle(req: Request, ip: string) {
     try {
       if (req.method === "GET") return send(config);
@@ -62,7 +63,7 @@ export function createApi(store: Store | null, local = false, env: NodeJS.Proces
       const d = await payload(req);
       const auth = req.headers.get("authorization");
       limit(ip, d.op);
-      if (d.op === "model") return send(await modelTurn(d, auth, ip, store, shared, request));
+      if (d.op === "model") return send(await modelTurn(d, auth, store, request));
       if (!store) throw new ApiError(503, "Room storage isn’t available. You can still play locally.");
       return send(await roomRequest(store, d, auth));
     } catch (error) {

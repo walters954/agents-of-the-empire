@@ -24,6 +24,7 @@ test("a personal model CLI joins a browser invite and makes legal, fog-limited m
   let cli;
   try {
     await page.goto("/#host");
+    await page.locator('#control-A [data-option="Manual"]').click();
     await page.locator('#rounds [data-option="15"]').click();
     await page.locator("#begin").click();
     await expect(page.locator("#copy-code")).toBeVisible();
@@ -72,20 +73,8 @@ test("a personal model CLI joins a browser invite and makes legal, fog-limited m
   }
 });
 
-test("the shared CLI checks availability, uses only the host model, falls back on quota and exports a replay",async ()=>{
-  const store = new LocalStore();
-  const received: { auth:string|null, model:string, prompt:string }[] = [];
-  const key = "test-host-secret";
-  const model = "example/host-model";
-  const hosted = createApi(store,false,{
-    AI_GATEWAY_API_KEY:key, AI_GATEWAY_MODEL:model, ARENA_DAILY_CALLS:"1",
-  },async (_,init)=>{
-    const body = JSON.parse(String(init?.body));
-    received.push({auth:new Headers(init?.headers).get("authorization"),model:body.model,prompt:body.messages[0].content});
-    const turn = { thoughts:"Mining", plan:"Save up", actions:[{tool:"gather",unit_id:"Bw5"}] };
-    return Response.json({choices:[{message:{content:JSON.stringify(turn)}}]});
-  });
-  let api = createApi(store,false,{});
+test("the CLI refuses sponsored models before taking a seat and exports a CPU replay",async ()=>{
+  const api = createApi(new LocalStore());
   const server = createServer(async (req,res) => {
     let body = "";
     for await(const chunk of req) body+=chunk;
@@ -105,34 +94,28 @@ test("the shared CLI checks availability, uses only the host model, falls back o
     const call = (payload:object) => post<RoomView>(payload, token, origin+"/api/arena");
     const {code} = await call({op:"create", options:{field:"valley",rounds:15},player:{name:"Blue",control:"Manual"}});
     const state = () => call({op:"state",code});
-    const run = () => {
+    const run = (args: string[]) => {
       let output = "";
       const cli = spawn(process.execPath,["--import","tsx","src/room.ts","--join",origin+"/#room="+code,
-        "--backend","shared","--prompt","Defend the eastern mine","--fallback","medium","--delay","0","--replay"],
+        ...args,"--delay","0","--replay"],
         {stdio:["ignore","pipe","pipe"]});
       children.push(cli);
       cli.stdout.on("data",data => output+=data);
       cli.stderr.on("data",data => output+=data);
       return once(cli,"close").then(([status]) => ({status,output}));
     };
-    const disabled = await run();
+    const disabled = await run(["--backend","shared"]);
     expect(disabled.status).toBe(1);
-    expect(disabled.output).toContain("No seat was taken");
+    expect(disabled.output).toContain("npm run room");
     expect((await state()).players.B).toBeNull();
-    api = hosted;
-    const active = run();
+    const active = run(["--cpu","medium"]);
     await expect.poll(async()=>(await state()).version).toBe(2);
     await call({op:"turn",code,version:2,turn:{actions:[]}});
     await expect.poll(async()=>(await state()).index).toBe(3);
     const ended = await call({op:"resign",code,version:5});
     const {status,output} = await active;
     expect(status).toBe(0);
-    expect(received).toHaveLength(1);
-    expect(received[0].auth).toBe("Bearer "+key);
-    expect(received[0].model).toBe(model);
-    expect(received[0].prompt).toContain("Defend the eastern mine");
-    expect(output).toContain("Continuing with the free medium CPU");
-    expect(output).not.toContain(key);
+    expect(output).toContain("B wins");
     const encoded = output.match(/#watch=([\w-]+)/)?.[1];
     expect(encoded).toBeTruthy();
     const replay = await decodeArchive(encoded!);

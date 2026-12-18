@@ -25,7 +25,7 @@ const train = { type:"train" as const, building_id:"Ahq1", unit_kind:"worker" as
 
 function server() {
   const store = new LocalStore();
-  const api = createApi(store, false, {});
+  const api = createApi(store);
   function post(token: string, body: object): Promise<RoomView>;
   function post(token: string, body: object, expected: number): Promise<unknown>;
   async function post(token: string, body: object, expected = 200): Promise<unknown> {
@@ -85,6 +85,7 @@ test("room ownership, expiry, duplicate writes, legal moves, rematch votes and s
   const turn = {op:"turn",code,version:2,turn:{actions:[
     { ...gather, key:"private-value" }, gather, { type:"gather",unit_id:"Bw6" }, train,
   ]}};
+  await post(a,{...turn, control:"AI model"},409);
   const moved = await post(a,turn);
   assert.equal(moved.rejected,2);
   assert.equal(moved.index,1);
@@ -119,7 +120,7 @@ test("room ownership, expiry, duplicate writes, legal moves, rematch votes and s
 });
 
 test("concurrent clients cannot take the same seat or apply the same move twice",async () => {
-  const store = new LocalStore(), api = createApi(store,false,{});
+  const store = new LocalStore(), api = createApi(store);
   const a = newToken(), b = newToken(), c = newToken();
   const send = (token:string,body:object) => api(new Request("https://arena.example/api/arena",{
     method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify(body),

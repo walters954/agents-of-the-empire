@@ -11,7 +11,7 @@ const url = new URL("/api/arena",process.argv[2] || "http://127.0.0.1:5173");
 if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost","127.0.0.1","[::1]"].includes(url.hostname)))
   throw new Error("Use HTTPS or localhost.");
 const caps: Capabilities = await (await fetch(url,{redirect:"error",signal:AbortSignal.timeout(12000)})).json();
-console.log(`${url.origin} · shared access ${caps.sharedModel ? "on" : "off"} · CLI replay directory ${caps.local ? "local" : "off"}`);
+console.log(`${url.origin} · CLI replay directory ${caps.local ? "local" : "off"}`);
 assert.equal(caps.rooms,true,"room storage must be connected");
 
 const tokens = {A:newToken(),B:newToken()};

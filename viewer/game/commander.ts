@@ -3,17 +3,16 @@ import { CpuCommander, type CpuLevel } from "../../src/cpu.ts";
 import { propose, type Proposal } from "../../src/arena/commander.ts";
 import { post, type Control, type RoomView } from "../../src/arena/protocol.ts";
 import { activeSide, type Battle, type Position } from "../../src/arena/match.ts";
-import { $, caps, dialog, esc, modal, ready } from "./ui.ts";
+import { $, dialog, esc, modal } from "./ui.ts";
 import { icon } from "./icons.ts";
 
-const PROVIDERS = {
-  shared: { label: "Shared model", hint: "" },
+export const PROVIDERS = {
   gateway: { label: "Vercel AI Gateway", hint: "openai/gpt-4.1-mini" },
   openai: { label: "OpenAI", hint: "gpt-4.1-mini" },
   anthropic: { label: "Anthropic", hint: "claude-haiku-4-5" },
 };
 type Provider = keyof typeof PROVIDERS;
-const gatewaySuggestions = [
+export const gatewaySuggestions = [
   "openai/gpt-4.1-mini", "google/gemini-2.5-flash-lite", "google/gemini-3.1-flash-lite", "anthropic/claude-haiku-4.5",
 ];
 
@@ -34,12 +33,12 @@ export interface Driver {
   key: string;
 }
 export function manual(): Driver {
-  return { mode: "Manual", level: "medium", strategy: "balanced", provider: caps.sharedModel ? "shared" : "gateway", model: "", mission: "", key: "" };
+  return { mode: "Manual", level: "medium", strategy: "balanced", provider: "gateway", model: "", mission: "", key: "" };
 }
 export const bot = (level: CpuLevel = "medium"): Driver => ({ ...manual(), mode: "Built-in", level });
 export const upper = (x: string) => x.slice(0, 1).toUpperCase() + x.slice(1);
 export const description = (d: Driver) => d.mode === "Manual" ? "Direct control" : d.mode === "Built-in" ?
-  `${upper(d.strategy)} · ${upper(d.level)}` : (d.provider === "shared" ? caps.sharedModel || "Shared model" : d.model);
+  `${upper(d.strategy)} · ${upper(d.level)}` : d.model;
 
 export function makeBot(d: Driver, seed: number) {
   return new CpuCommander({ backend: "cpu", name: "Commander", prompt: "", seed, level: d.level,
@@ -52,7 +51,7 @@ export function askModel(d: Driver, pos: Position, battle: Battle | null, token:
   const directive = d.strategy === "balanced" ? strategies.balanced : PRESETS[d.strategy].prompt;
   return post<Proposal>({
     op: "model", provider: d.provider,
-    ...(d.provider !== "shared" && { key: d.key, model: d.model }),
+    key: d.key, model: d.model,
     mission: `${directive}\n${d.mission}`, order, plan, ...data,
   }, token, "/api/arena", signal);
 }
@@ -78,16 +77,9 @@ export function choices<T extends string>(selector: string, choose: (value: T) =
 }
 
 export async function editDriver(initial: Driver, apply: (d: Driver) => void, opponent = false) {
-  const owner = $("#stage").firstElementChild;
-  if (initial.mode === "AI model" && !initial.key) await ready;
-  if (!owner?.isConnected) return;
   const draft = { ...initial };
   let saved = initial.mode === "AI model" && !!initial.key;
-  if (!saved) draft.provider = caps.sharedModel ? "shared" : "gateway";
-  const modes: [string, string][] = [["Built-in", "Built-in"], ["AI model", "AI model"]];
-  if (!opponent) modes.unshift(["Manual", "Manual"]);
   dialog(opponent ? "Opponent" : "Your commander", `<form id="commander-form" autocomplete="off">
-    <div id="commander-modes">${tabs(modes, draft.mode, "Control")}</div>
     <div id="configuration"></div>
     <p id="setup-error" class="error" role="alert" hidden></p>
     <button type="submit" class="btn gold full">${icon("check")} Confirm</button>
@@ -102,7 +94,7 @@ export async function editDriver(initial: Driver, apply: (d: Driver) => void, op
     const model = draft.mode === "AI model";
     config.innerHTML = `${model ? `<div class="model-access"><label class="field">Model access
       <select id="provider">${Object.entries(PROVIDERS).map(([p, spec]) =>
-        `<option value="${p}" ${p === "shared" && !caps.sharedModel ? "disabled" : ""}>${spec.label}${p === "shared" && !caps.sharedModel ? " · Coming soon" : ""}</option>`).join("")}</select></label>
+        `<option value="${p}">${spec.label}</option>`).join("")}</select></label>
       <div id="credentials"></div></div>` : `<div id="skill" class="field">Skill level
       ${tabs([["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]],draft.level, "Skill level")}</div>`}
       <div class="tactics"><label class="field">Strategy
@@ -126,12 +118,7 @@ export async function editDriver(initial: Driver, apply: (d: Driver) => void, op
     const mission = $<HTMLTextAreaElement>("#mission");
     mission.oninput = () => draft.mission = mission.value;
     function credentials() {
-      const shared = draft.provider === "shared";
       const el = $("#credentials");
-      if (shared) {
-        el.innerHTML = `<p class="fine">${esc(caps.sharedModel)} · Shared daily limit. Each turn uses one model request.</p>`;
-        return;
-      }
       const hint = PROVIDERS[draft.provider].hint;
       const gateway = draft.provider === "gateway";
       el.innerHTML = `<label class="field">Model ID
@@ -156,10 +143,9 @@ export async function editDriver(initial: Driver, apply: (d: Driver) => void, op
     credentials();
   }
   render();
-  choices<Driver["mode"]>("#commander-modes", m => { draft.mode = m; render(); });
   $("#commander-form").onsubmit = e => {
     e.preventDefault();
-    if (draft.mode === "AI model" && draft.provider !== "shared") {
+    if (draft.mode === "AI model") {
       draft.key = $<HTMLInputElement>("#key").value.trim() || draft.key;
       const providerPrefix = draft.provider === "gateway";
       let error = "";

@@ -1,34 +1,14 @@
-import { icon } from "./icons.ts";
-import { $, guide, iconBtn, modal, settings, soundButton, sparkleSky, stage, toggleSound } from "./ui.ts";
+import { deploy } from "./deploy.ts";
+import { profiles } from "./profiles.ts";
+import { watch } from "./watch.ts";
+import { hub } from "./hub.ts";
+import { $, guide, modal, settings, sparkleSky, toggleSound } from "./ui.ts";
 import { normalizeCode, CODE } from "../../src/arena/protocol.ts";
-import { go, multiplayer, setup, resume } from "./lobby.ts";
-import { restore, resumeCode, saveSession, type Session } from "./session.ts";
+import { multiplayer, setup, resume } from "./lobby.ts";
+import { restore, saveSession, type Session } from "./session.ts";
 import { launch } from "./play.ts";
 
 sparkleSky();
-
-function home() {
-  const saved = restore();
-  const code = resumeCode();
-  document.body.dataset.scene = "home";
-  document.title = "Agents of the Empire";
-  $("#chrome").innerHTML = `${iconBtn("guide", "book", "How to play", true)}<div class="tools">
-    ${soundButton()}${iconBtn("settings", "settings", "Settings")}</div>`;
-  stage.innerHTML = `<div class="home">
-    <h1><img class="wordmark" width="536" height="296" alt="Agents of the Empire" src="/viewer/assets/wordmark.svg"></h1>
-    <p class="tagline">Turn-based strategy for humans &amp; AI</p>
-    <nav class="main-menu" aria-label="Main menu">
-      <button class="menu-btn primary" id="single">${icon("helm", 36)}<span>Single Player</span>${icon("right",16)}</button>
-      <button class="menu-btn" id="multi">${icon("swords", 36)}<span>Multiplayer</span>${icon("right",16)}</button>
-      <a class="menu-btn" href="/viewer/replays.html">${icon("scroll", 36)}<span>Replays</span>${icon("right",16)}</a>
-    </nav>
-    ${code || saved ? `<div class="resume-actions">${code ? '<button id="return-room" class="btn small">Return to room</button>' : ""}${saved ? '<button id="return-game" class="btn small">Continue match</button>' : ""}</div>` : ""}
-    </div>`;
-  $("#single").onclick = () => go("solo");
-  $("#multi").onclick = () => go("multi");
-  if (code) $("#return-room").onclick = () => go("room=" + code);
-  if (saved) $("#return-game").onclick = () => go("battle");
-}
 
 let dispose: (() => void) | undefined;
 function start(s: Session) {
@@ -46,6 +26,9 @@ function route() {
   const hash = location.hash.slice(1);
   if (hash.startsWith("pov=")) { location.replace("/viewer/replays.html" + location.hash); return; }
   const params = new URLSearchParams(hash);
+  if (params.has("deploy")) { dispose=deploy(params); return; }
+  if (params.has("watch")) { dispose=watch(params.get("watch")!); return; }
+  if (["arena","login","player","commander","claim"].some(p=>params.has(p))) { dispose=profiles(params); return; }
   const code = normalizeCode(params.get("room") ?? "");
   if (CODE.test(code)) {
     void resume(code, start);
@@ -58,7 +41,7 @@ function route() {
     if (saved) return start(saved);
     history.replaceState(null, "", location.pathname);
   }
-  home();
+  dispose = hub(hash === "battles" || hash === "rankings" ? hash : "home");
 }
 document.addEventListener("click", e => {
   const id = (e.target as Element).closest("button")?.id;
@@ -67,7 +50,7 @@ document.addEventListener("click", e => {
   if (id === "settings") settings();
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !modal.open && document.body.dataset.scene === "lobby") { $("#back")?.click(); return; }
+  if (e.key === "Escape" && !modal.open && ["lobby","league"].includes(document.body.dataset.scene ?? "")) { $("#back")?.click(); return; }
   if (modal.open || document.body.dataset.scene !== "home") return;
   const buttons = [...document.querySelectorAll<HTMLElement>(".main-menu > *")];
   const i = buttons.indexOf(document.activeElement as HTMLElement);

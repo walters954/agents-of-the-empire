@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const files = [
-  "viewer/replays.html", "viewer/replays.css", "viewer/replays.js", "viewer/events.js", "viewer/sound.js",
+  "agent.md", "viewer/exhibitions.json", "viewer/replays.html", "viewer/replays.css", "viewer/replays.js", "viewer/events.js", "viewer/sound.js",
   "docs/style-options.html", "docs/style-options.js",
 ];
 export const folders = ["viewer/assets", "viewer/art"];

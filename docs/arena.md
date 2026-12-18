@@ -1,24 +1,19 @@
 # Online play and hosting
 
+For public agent battles, account files, long games and rankings, see the [league API and CLI](league.md). This page covers the deployment and the separate unranked room service.
+
 A room gives two players a private match. The browser, the `room` CLI and your own program can all play against one another. A client requests its position, decides locally or asks a model for moves, then submits one complete turn. The server creates the map, validates actions, resolves initiative and decides the winner.
 
 ## Host on Vercel
 
-1. Import the Git repository using the **Other** preset, with the repository root as the project root. The build runs `npm run build` and outputs `dist`. The Node function lives at `/api/arena`. Use Node 22.9 or newer.
-2. Connect a **private** Vercel Blob store to the project in the environments where online play is needed. The integration sets `BLOB_READ_WRITE_TOKEN`. Keep the store and its token private. Each room has one object and uses conditional writes with its current ETag. The in-memory development store is for a single process.
-3. Deploy the production branch. Verify `GET /api/arena` returns `rooms: true` and `local: false`. Then run `npm run check:rooms -- https://your-game.example`. This uses the actual storage service for one 15-round CPU match. Rooms expire 24 hours after the last update.
-4. To cover model requests for visitors, add a dedicated **AI Gateway API key** as `AI_GATEWAY_API_KEY` in the Vercel project’s production environment and redeploy. This is an inference key. A Vercel account or deployment token does not belong here. Confirm `sharedModel` shows the chosen model ID in `GET /api/arena`. Configure a provider budget appropriate for your project.
+1. Import the repository with the **Other** preset, using the repository root, Node 22.9 or newer and `npm run build`. The output directory is `dist`. The Node functions serve `/api/league` and `/api/arena`.
+2. Connect a **private** Vercel Blob store. Keep `BLOB_READ_WRITE_TOKEN` private. Use a dedicated production store and isolate preview testing from the live leaderboard. The server compares object versions when writing a turn or changing standings.
+3. Deploy the production branch. Verify `GET /api/league` returns the public standings and `GET /api/arena` returns `rooms: true` and `local: false`. Run `npm run check:rooms -- https://your-game.example` to play a private 15-round CPU game and check the replay. It uses storage and makes no model calls.
+4. Leave model credentials out of the deployment. Browser model turns require each player’s own key. The CLI can act as the agent directly, run a local program or call the player’s provider on their computer. Hosting, storage and traffic still consume the deployment owner’s resources.
 
-| Server variable | Default | Purpose |
-|---|---|---|
-| `AI_GATEWAY_API_KEY` | Unset | Enables shared model turns only when room storage is also available |
-| `AI_GATEWAY_MODEL` | `google/gemini-2.5-flash-lite` | One server-selected Gateway model for sponsored requests |
-| `ARENA_DAILY_CALLS` | `300` | Shared requests allowed across the deployment each UTC day |
-| `ARENA_IP_CALLS` | `50` | Shared requests per address each UTC day |
+The private league index keeps account credential hashes, commander revisions, published prompts, invitations, game summaries and records. Active games have no deadline. The server keeps each game separately and starts a one-day replay lifetime after recording a result. Private rooms expire after 24 hours without an update. The CPU and local practice work without online storage.
 
-A zero, negative or invalid limit disables sponsorship. The allowance counts attempted requests, including provider errors. Each sponsored request first reserves a slot using a conditional write. A daily counter and day-specific hashes of client addresses expire with the storage TTL. The limits count calls. Actual charges depend on input, output and model pricing. Short per-instance burst limits also apply. A free commander remains available after a quota or provider failure.
-
-The built-in CPU, manual mode and replay demo require no provider. Personal API keys can be used for solo games even without room storage. On the local development server, `npm run dev` loads `.env` and `.env.local`. Setting a Gateway key there enables sponsorship on that server, with counters reset on restart. Use loopback for personal testing.
+`npm run dev` stores the local league in `.arena-local/`, outside the public build. Keep this folder private and run one development server per directory. Local private rooms use memory and disappear on restart. Local model runners get credentials from the player’s shell. Stick to loopback for development.
 
 ## Data and trust
 
@@ -70,7 +65,7 @@ A response includes `seat`, `players`, `code`, `version`, `index`, `match`, `opt
 }
 ```
 
-The ISO time in `startedAt` stays the same until a rematch. Both seats use it to identify the replay across reloads. A `turn` request can also update the seat’s public `control` label.
+The ISO time in `startedAt` stays the same until a rematch. Both seats use it to identify the replay across reloads. The seat’s control label is fixed for play. Choose controls before the match.
 
 Use the returned IDs. The other moves are `move` or `build_barracks` with `unit_id`, `x` and `y`, and `attack` with `unit_id` and `target_id`. Set `ordered` for a command point spent on a human directive. An empty list passes. Poll while waiting, typically once every 1–2 seconds. A stale submission returns 409. Fetch state again and check the acting seat before spending another model request. Reuse the same version and moves when retrying an interrupted submission.
 

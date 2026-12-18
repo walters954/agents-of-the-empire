@@ -34,7 +34,7 @@ test("title, help, audio, display settings and keyboard navigation",async ({page
   await page.goto("/");
   await expect(page.getByRole("heading",{name:"Agents of the Empire"})).toBeVisible();
   await page.keyboard.press("ArrowDown");
-  await expect(page.locator("#single")).toBeFocused();
+  await expect(page.locator("#enter")).toBeFocused();
   await click(page,"#guide");
   await click(page,".key-guide summary");
   await expect(page.locator(".key-guide")).toContainText("Review planned orders");
@@ -66,6 +66,7 @@ test("title, help, audio, display settings and keyboard navigation",async ({page
 
 test("plan a move, undo, gather, train, undo a suggestion and resume after a reload",async ({page})=>{
   await page.goto("/#solo");
+  await click(page,'#control-A [data-option="Manual"]');
   await click(page,"#begin");
   await expect(cell(page,"C2")).toHaveAttribute("aria-pressed","true");
   await cell(page,"D3").click();
@@ -100,6 +101,7 @@ test("plan a move, undo, gather, train, undo a suggestion and resume after a rel
 
 test("review and rewind a turn, including only part of an auto-fill, with keys or touch", async ({page})=>{
   await page.goto("/#solo");
+  await click(page,'#control-A [data-option="Manual"]');
   await click(page,"#begin");
   await page.keyboard.press("n");
   await expect(cell(page,"B3")).toBeFocused();
@@ -259,6 +261,7 @@ test("an invite joins two isolated browsers, survives refresh, rejects a third s
   guest.on("pageerror",e=>errors.push(e.message));
   try {
     await host.goto("/#host");
+    await click(host,'#control-A [data-option="Manual"]');
     await host.locator("#name-A").fill("Silver");
     await click(host,"#begin");
     await expect(host.locator("#copy-code")).toBeVisible();
@@ -269,6 +272,7 @@ test("an invite joins two isolated browsers, survives refresh, rejects a third s
       await expect(host.locator("#qr-image svg")).toBeVisible();
     }
     await guest.goto(invite);
+    await click(guest,'#control-B [data-option="Manual"]');
     await guest.locator("#name-B").fill("Ash");
     await click(guest,"#begin");
     await expect(guest.locator("#dispatch")).toContainText("Enemy turn");
@@ -327,6 +331,7 @@ test("lost HTTP replies can be recovered without losing the guest, changing a co
     await click(host,"#begin");
     await expect(host.locator("#copy-link")).toBeVisible();
     await guest.goto(host.url());
+    await click(guest,'#control-B [data-option="Manual"]');
     let drop = true;
     await guest.route("**/api/arena",async route=>{
       if (drop && route.request().method() === "POST" && route.request().postDataJSON().op === "join") {
@@ -340,9 +345,9 @@ test("lost HTTP replies can be recovered without losing the guest, changing a co
     await expect(guest.locator("#lobby-error")).toBeVisible();
     await click(guest,"#begin");
     await expect(guest.locator("#dispatch")).toContainText("Enemy turn");
-    await expect(host.locator("#switch")).toContainText("Flanker · Hard");
+    await expect(host.locator("#controller")).toContainText("Flanker · Hard");
     await host.reload();
-    await expect(host.locator("#switch")).toContainText("Flanker · Hard");
+    await expect(host.locator("#controller")).toContainText("Flanker · Hard");
     let submissions = 0;
     await host.route("**/api/arena",async route=>{
       if (route.request().method() === "POST" && route.request().postDataJSON().op === "turn") {
@@ -364,7 +369,7 @@ test("lost HTTP replies can be recovered without losing the guest, changing a co
   } finally { await guest.close(); }
 });
 
-test("a saved AI opponent waits for a new choice before using a free commander",async ({page})=>{
+test("a saved AI opponent requires reconnection and cannot become a CPU or manual player",async ({page})=>{
   const queries: string[] = [];
   await page.route("**/api/arena",async route=>{
     if (route.request().method() === "GET") return route.fulfill({json:{rooms:true,sharedModel:null,local:false}});
@@ -372,6 +377,7 @@ test("a saved AI opponent waits for a new choice before using a free commander",
     return route.fulfill({status:502,json:{error:"Unexpected model call"}});
   });
   await page.goto("/#solo");
+  await click(page,'#control-A [data-option="Manual"]');
   await click(page,'#control-B [data-option="AI model"]');
   await page.locator("#key").fill("temporary-test-key");
   await page.locator("#mission").fill("Secure the crystal");
@@ -380,15 +386,14 @@ test("a saved AI opponent waits for a new choice before using a free commander",
   await page.reload();
   await click(page,"#gather");
   await click(page,"#end");
-  await expect(page.locator("#reconnect-opponent")).toBeVisible();
+  await expect(page.locator("#reconnect-ai")).toBeVisible();
   await page.reload();
-  await click(page,"#reconnect-opponent");
+  await click(page,"#reconnect-ai");
   await expect(page.locator("#key")).toHaveValue("");
   await expect(page.locator("#mission")).toHaveValue("");
   await page.keyboard.press("Escape");
-  await click(page,"#free-opponent");
-  await expect(page.locator("#gather")).toBeEnabled();
-  await expect(page.locator("#round")).toContainText("Round 2");
+  await expect(page.locator("#free-opponent,#switch,#fallback")).toHaveCount(0);
+  await expect(page.locator("#reconnect-ai")).toBeEnabled();
   expect(queries).toEqual([]);
 });
 
@@ -407,7 +412,7 @@ test("API keys stay out of storage and replay data, and a rejected model call ca
   });
   await page.goto("/#solo");
   await click(page,'#control-A [data-option="AI model"]');
-  await expect(page.locator('#provider option[value="shared"]')).toBeDisabled();
+  await expect(page.locator('#provider option[value="shared"]')).toHaveCount(0);
   await expect(page.locator('#gateway-models option[value="google/gemini-2.5-flash-lite"]')).toHaveCount(1);
   await page.locator("#provider").selectOption("openai");
   await page.locator("#key").fill(key);
@@ -427,7 +432,9 @@ test("API keys stay out of storage and replay data, and a rejected model call ca
   expect(sent[1].mission).toContain(mission);
   await expect(page.locator(".ore-count b")).toHaveText("12");
   await page.reload();
-  await expect(page.locator("#switch")).toContainText("Manual");
+  await expect(page.locator("#controller")).toContainText("AI model");
+  await expect(page.locator("#reconnect-ai")).toBeVisible();
+  await expect(page.locator("#switch,#gather,#free-opponent")).toHaveCount(0);
   await click(page,"#match-menu");
   await click(page,"#resign");
   await click(page,"#confirm");
@@ -436,38 +443,30 @@ test("API keys stay out of storage and replay data, and a rejected model call ca
   for (const secret of [key,mission,"private plan"]) expect(saved).not.toContain(secret);
 });
 
-test("shared access enables without prompting for a key and sends no model override",async ({page})=>{
-  const model = "google/test-shared";
-  const sent:Record<string,unknown>[] = [];
-  await page.route("**/api/arena",async route=>{
-    if (route.request().method()==="GET")
-      return route.fulfill({json:{rooms:true,local:false,sharedModel:model}});
-    sent.push(route.request().postDataJSON());
-    return route.fulfill({json:{actions:[{type:"gather",unit_id:"Aw2"}],plan:"",thoughts:"",sharedRemaining:9}});
-  });
+test("a legacy capability cannot expose sponsored access or switch a commander",async ({page})=>{
+  await page.route("**/api/arena",route=>route.fulfill({json:{rooms:true,local:false,sharedModel:"google/test-shared"}}));
   await page.goto("/#solo");
   await click(page,'#control-A [data-option="AI model"]');
-  await expect(page.locator("#provider")).toHaveValue("shared");
-  await expect(page.locator("#key")).toHaveCount(0);
-  await click(page,'#commander-form button[type="submit"]');
+  await expect(page.locator("#provider")).toHaveValue("gateway");
+  await expect(page.locator("#key")).toBeVisible();
+  await expect(page.locator("#commander-modes")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await click(page,"#begin");
-  await click(page,"#run");
-  await expect(page.locator("#round")).toContainText("Round 2");
-  await expect(page.locator(".cost-note")).toContainText("9 shared requests left");
-  expect(sent).toHaveLength(1);
-  expect(sent[0].provider).toBe("shared");
-  expect(sent[0]).not.toHaveProperty("model");
-  expect(sent[0]).not.toHaveProperty("key");
+  await expect(page.locator("#controller")).toContainText("Locked");
+  await expect(page.locator("#switch,#gather")).toHaveCount(0);
+  await click(page,"#match-menu");
+  await expect(page.locator("#opponent")).toHaveCount(0);
 });
 
 test("phone, tablet, laptop and large desktop all keep the battlefield and orders in view", async ({page})=>{
   for (const [width,height] of [[320,568],[375,667],[390,844],[844,390],[768,1024],[1024,768],[1280,720],[1440,900],[1920,1080]]) {
     await page.setViewportSize({width,height});
     await page.goto("/");
-    await expect(page.locator("#single")).toBeInViewport({ratio:1});
+    await expect(page.locator("#enter")).toBeInViewport({ratio:1});
     await assertFits(page);
     await click(page,"#single");
     await expect(page.locator("#begin")).toBeVisible();
+    await click(page,'#control-A [data-option="Manual"]');
     await assertFits(page);
     await click(page,"#begin");
     await page.evaluate(()=>document.fonts.ready);

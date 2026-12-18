@@ -8,7 +8,6 @@ export interface Proposal {
   plan: string;
   thoughts: string;
   rejected: number;
-  sharedRemaining?: number;
 }
 
 /** Run a local commander on its own fogged position, then send only the

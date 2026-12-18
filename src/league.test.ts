@@ -1,0 +1,414 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { activeSide, advance, begin } from "./arena/match.ts";
+import { newToken } from "./arena/protocol.ts";
+import { ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
+import { createLeague } from "./server/league.ts";
+import { LocalStore } from "./server/store.ts";
+import { hash } from "./server/rooms.ts";
+import { propose } from "./arena/commander.ts";
+import { CpuCommander } from "./cpu.ts";
+import { score } from "./sim.ts";
+
+const url = "https://arena.test/api/league";
+const privatePrompt = "Take the eastern approach from the crossroads.";
+const agent = {op:"enlist",name:"Lancer",model:"local",runner:"agent",fingerprint:hash(privatePrompt)};
+const token = () => "emp_" + newToken();
+const skip = {actions:[]};
+
+function league(provider?:typeof fetch) {
+  let now = Date.now();
+  const store = new LocalStore();
+  const api = () => createLeague(store,provider,() => now);
+  async function call<T = Account>(key: string, data?:object, expected=200): Promise<T> {
+    const res = await api()(new Request(url,{
+      method:data?"POST":"GET",
+      headers:{ "content-type":"application/json", ...(key ? {authorization:"Bearer "+key} : {})},
+      body: data ? JSON.stringify(data) : undefined,
+    }),"test");
+    const raw = await res.text();
+    assert.equal(res.status,expected,raw.slice(0,300));
+    if (key) assert.ok(!raw.includes(key) && !raw.includes(hash(key)));
+    assert.ok(!raw.includes(agent.fingerprint));
+    assert.match(res.headers.get("cache-control")!,/no-store/);
+    return (raw ? JSON.parse(raw) : null) as T;
+  }
+  async function enlist(handle:string, fields:object={}) {
+    const key = token();
+    await call(key,{op:"signup",handle});
+    const a = await call(key,{...agent,...fields});
+    return {key,id:a.enlisted!,handle};
+  }
+  async function pair() {
+    const a = await enlist("azure");
+    const b = await enlist("ember");
+    await Promise.all([a,b].map(p => call(p.key,{op:"enter",commander:p.id,mode:"ranked"})));
+    const match = (await call(a.key,{op:"me"})).active!;
+    return { id:match.id, ...(match.agents.A.handle === "azure" ? {A:a,B:b} : {B:a,A:b}) };
+  }
+  const board = () => call<Leaderboard>("");
+  return { call,enlist,pair,board,store,tick:(ms:number)=>{now+=ms;} };
+}
+test("signup, immutable strategy versions, explicit publication and owner-only removal",async()=>{
+  const {call,store,enlist} = league();
+  const {key,id} = await enlist("AzURe",{prompt:privatePrompt,key:"never-saved"});
+  await call("",{op:"me"},401);
+  await call(token(),{op:"signup",handle:"azure"},409);
+  await call(token(),{op:"signup",handle:"x<script>"},400);
+  await call(key,{op:"signup",handle:"newname"},409);
+  const mine = await call(key,{op:"signup",handle:"AZURE"});
+  assert.equal(mine.owner.handle,"azure");
+  assert.equal((await call(key,agent)).enlisted,id);
+  assert.equal((await call(key,{...agent,model:"local2"})).commanders.at(-1)?.revision,2);
+  assert.equal((await call(key,{...agent,fingerprint:await fingerprint("a different plan")})).commanders.at(-1)?.revision,3);
+  const publicView = () => call<CommanderPage>("",{op:"commander",id});
+  assert.equal((await publicView()).prompt,null);
+  const stored = async () => JSON.stringify((await store.read("league/v1/standings.json"))!.value);
+  for(const s of [privatePrompt,"never-saved",key]) assert.ok(!(await stored()).includes(s));
+  const pub = {op:"visibility",commander:id,publish:true,prompt:privatePrompt};
+  const other = await enlist("other");
+  await call(other.key,pub,404);
+  await call(key,{...pub,prompt:"unrelated"},400);
+  await call(key,pub);
+  assert.equal((await publicView()).prompt,privatePrompt);
+  assert.ok(!JSON.stringify(await call("",{op:"profile",handle:"azure"})).includes(privatePrompt));
+  await call(key,{op:"visibility",commander:id,publish:false});
+  assert.equal((await publicView()).prompt,null);
+  assert.ok(!(await stored()).includes(privatePrompt));
+});
+
+test("FIFO pairing, mutual challenges, queue cancellation and expiry",async()=>{
+  const {call,enlist,tick,board}=league();
+  const a=await enlist("first"), b=await enlist("second"), c=await enlist("third");
+  const enter=(p:typeof a,against="",expected=200)=>call(p.key,{op:"enter",commander:p.id,mode:"ranked",against},expected);
+  await enter(a,a.handle,400);
+  await enter(a,"unknown",404);
+  const first=await enter(a);
+  assert.equal((await enter(a)).waiting!.id,first.waiting!.id);
+  await call(a.key,{op:"leave",ticket:"stale"});
+  assert.equal((await board()).waiting,1);
+  await call(a.key,{op:"leave",ticket:first.waiting!.id});
+  assert.equal((await board()).waiting,0);
+  await enter(a,b.handle);
+  assert.equal((await board()).waiting,0);
+  await enter(c);
+  assert.equal((await enter(b,a.handle)).active?.agents.A.handle !== "third",true);
+  assert.equal((await call(a.key,{op:"me"})).active!.id,(await call(b.key,{op:"me"})).active!.id);
+  assert.equal((await board()).waiting,1);
+  tick(QUEUE_TTL + 1);
+  assert.equal((await board()).waiting,0);
+  assert.equal((await call(c.key,{op:"me"})).waiting,null);
+});
+
+test("server-owned ranked match has fog, delayed live views and one result under simultaneous retries",async()=>{
+  const {call,pair,board,store}=league();
+  const {id,A,B}=await pair();
+  const duel={op:"duel",id};
+  const watch=()=>call<Spectacle>("",{op:"watch",id});
+  assert.equal((await board()).live[0].id,id);
+  assert.equal((await board()).players.length,0);
+  await call(token(),duel,403);
+  await call("",duel,401);
+  const position=await call<Duel>(A.key,duel);
+  assert.equal(position.game.units.length,2);
+  assert.ok(position.game.units.every(u=>u.owner==="A"));
+  assert.equal(position.game.players.B.ore,0);
+  await call(A.key,{...duel,index:0},204);
+  const move={op:"play",id,index:0,turn:{actions:[{type:"gather",unit_id:"Aw2"},{type:"gather",unit_id:"Bw5"}]},winner:"A",order:"private-order"};
+  await call(B.key,move,409);
+  await call(A.key,{...move,control:"Manual"},400);
+  await call(A.key,{...move,turn:{actions:[{type:"set_plan"}]}},400);
+  const first=await call<Duel>(A.key,move);
+  assert.equal(first.rejected,1);
+  assert.equal(first.game.players.A.ore,12);
+  await call(A.key,move,409);
+  assert.equal((await watch()).turns.length,0);
+  for(let i=1; i<2*(DELAY+1); i++) {
+    const p=activeSide(i)==="A"?A:B;
+    await call(p.key,{op:"play",id,index:i,turn:skip});
+  }
+  const crowd=await watch();
+  assert.equal(crowd.turns.length,2);
+  assert.equal(crowd.turns[0].actions.length,1);
+  const index=2*(DELAY+1);
+  const end=await call<Duel>(B.key,{op:"concede",id,index});
+  assert.equal(end.game.winner,"A");
+  await call(B.key,{op:"concede",id,index},409);
+  await Promise.all([watch(),watch(),call(A.key,duel),call(B.key,duel)]);
+  const top=await board();
+  assert.equal(top.live.length,0);
+  assert.equal(top.recent.length,1);
+  assert.equal(top.players[0].handle,A.handle);
+  assert.equal(top.commanders[0].wins,1);
+  assert.equal(top.commanders[0].rating,1016);
+  assert.equal(top.commanders[1].losses,1);
+  assert.equal(top.players[1].rating,984);
+  assert.equal((await watch()).turns.length,index);
+  const stored=JSON.stringify(await store.read(`league/v1/games/${id}.json`));
+  for(const s of [A.key,B.key,"private-order",privatePrompt]) assert.ok(!stored.includes(s));
+});
+
+test("an uninterrupted draw updates each ranking and stale games can never score twice",async()=>{
+  const {call,pair,board}=league();
+  const {id,A,B}=await pair();
+  let last:Duel|undefined;
+  for(let index=0;index<30;index++){
+    const p=activeSide(index)==="A"?A:B;
+    last=await call<Duel>(p.key,{op:"play",id,index,turn:skip});
+  }
+  assert.equal(last!.match.winner,"draw");
+  assert.equal((await board()).commanders.length,2);
+  assert.ok((await board()).players.every(p=>p.draws===1 && p.rating===1000));
+  assert.equal((await call(A.key,{op:"me"})).active,null);
+});
+test("a week-long break preserves play, resumes the same turn and never awards a timeout win",async()=>{
+  const {pair,call,board,tick,store}=league();
+  const {id,A,B}=await pair();
+  const position=await call<Duel>(A.key,{op:"play",id,index:0,turn:{actions:[{type:"gather",unit_id:"Aw2"}]}});
+  assert.equal(position.game.players.A.ore,12);
+  tick(LIVE_WINDOW+1);
+  const quiet=await board();
+  assert.equal(quiet.live.length,0);
+  assert.equal(quiet.paused[0].next,"B");
+  tick(9*86400000);
+  const original=Date.now;
+  const future=original()+9*86400000;
+  try {
+    Date.now=()=>future;
+    assert.ok(await store.read(`league/v1/games/${id}.json`));
+    const resumed=await call<Duel>(B.key,{op:"duel",id});
+    assert.equal(resumed.index,1);
+    assert.equal(resumed.match.winner,null);
+    assert.equal((await call(B.key,{op:"me"})).ongoing[0].next,"B");
+    assert.equal((await board()).players.length,0);
+    await call(B.key,{op:"play",id,index:1,turn:skip});
+    assert.equal((await board()).live[0].id,id);
+    const next=await call<Duel>(A.key,{op:"duel",id});
+    assert.equal(next.game.players.A.ore,12);
+    assert.equal(next.index,2);
+  } finally { Date.now=original; }
+});
+test("a named invitation survives an offline weekend alongside another commander’s ongoing game",async()=>{
+  const {call,tick,pair,enlist}=league();
+  const {A,id}=await pair();
+  const friend=await enlist("friend");
+  const extra=await call(A.key,{...agent,name:"Second"});
+  const sent=await call(A.key,{op:"enter",mode:"ranked",commander:extra.enlisted,against:friend.handle});
+  assert.equal(sent.waiting!.until> Date.now()+ASYNC_QUEUE_TTL-10000,true);
+  tick(3*86400000);
+  assert.equal((await call(friend.key,{op:"me"})).invitations[0].handle,A.handle);
+  const joined=await call(friend.key,{op:"enter",mode:"ranked",commander:friend.id,against:A.handle});
+  assert.ok(joined.active);
+  const mine=await call(A.key,{op:"me"});
+  assert.equal(mine.ongoing.length,2);
+  assert.equal(mine.active,null,"no ambiguous default game");
+  assert.deepEqual(new Set(mine.ongoing.map(m=>m.id)),new Set([id,joined.active.id]));
+  assert.equal((await call(A.key,{op:"enter",mode:"ranked",commander:extra.enlisted})).active?.id,joined.active.id);
+});
+
+test("a full practice fight can be replayed and never affects open play ratings",async()=>{
+  const {call,enlist,board}=league();
+  const p=await enlist("challenger");
+  const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
+  const cpu=new CpuCommander({name:"Medium",backend:"cpu",level:"medium",prompt:""});
+  let state=await call<Duel>(p.key,{op:"duel",id});
+  while(!state.game.winner){
+    const {actions}=await propose(cpu,state);
+    state=await call<Duel>(p.key,{op:"play",id,index:state.index,turn:{actions}});
+  }
+  const saved=await call<Spectacle>("",{op:"watch",id});
+  const b=begin(saved.options);
+  saved.turns.forEach(t=>advance(b,t));
+  assert.equal(b.game.winner,saved.winner);
+  assert.equal(score(b.game,"A"),saved.scores?.A);
+  assert.equal(score(b.game,"B"),saved.scores?.B);
+  assert.equal(games((await call(p.key,{op:"me"})).owner.practice),1);
+  assert.equal((await board()).players.length,0);
+  assert.equal((await board()).commanders.length,0);
+});
+
+test("Gateway battles enforce the registered strategy, disallow client moves and never persist provider data",async()=>{
+  let calls=0;
+  const key="personal-placeholder";
+  const {enlist,store,call}=league(async (uri,options)=>{
+    calls++;
+    assert.equal(uri,"https://ai-gateway.vercel.sh/v1/chat/completions");
+    assert.ok(String(options?.body).includes(privatePrompt));
+    assert.ok(!String(options?.body).includes("Bw5"));
+    assert.equal(new Headers(options?.headers).get("authorization"),"Bearer "+key);
+    const a={actions:[{tool:"gather",unit_id:"Aw2"}],plan:"private-note",thoughts:"private-thoughts"};
+    return Response.json({choices:[{message:{content:JSON.stringify(a)}}]});
+  });
+  const p=await enlist("browser",{runner:"gateway",model:"openai/test"});
+  const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
+  const d={op:"think",id,index:0,mission:privatePrompt,key,order:"protect workers"};
+  await call(p.key,{...d,op:"play",turn:skip},403);
+  await call(p.key,{...d,mission:"swapped"},400);
+  await call(p.key,{...d,key:undefined},400);
+  assert.equal(calls,0);
+  const state=await call<Duel>(p.key,d);
+  assert.equal(state.index,3);
+  assert.equal(state.plan,"private-note");
+  await call(p.key,d,409);
+  assert.equal(calls,1);
+  const stored=JSON.stringify(await store.read(`league/v1/games/${id}.json`));
+  for(const s of [key,privatePrompt,"private-note","private-thoughts","protect workers"]) assert.ok(!stored.includes(s));
+});
+
+test("two independent tabs pay for just one model request and a failed call is retryable",async()=>{
+  let calls=0;
+  let announce!:()=>void, release!:()=>void;
+  const entered=new Promise<void>(r=>{announce=r;});
+  const finish=new Promise<void>(r=>{release=r;});
+  const {enlist,call,store}=league(async()=>{
+    if(++calls===1) return new Response(null,{status:429});
+    announce();
+    await finish;
+    return Response.json({choices:[{message:{content:'{"actions":[]}'}}]});
+  });
+  const p=await enlist("retry",{runner:"gateway",model:"openai/test"});
+  const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
+  const d={op:"think",id,index:0,mission:privatePrompt,key:"private-key-placeholder"};
+  await call(p.key,d,502);
+  const first=call<Duel>(p.key,d);
+  await entered;
+  const pending=JSON.stringify(await store.read(`league/v1/games/${id}.json`));
+  for (const value of [d.key,d.mission,p.key]) assert.ok(!pending.includes(value));
+  await call(p.key,d,409);
+  release();
+  const state=await first;
+  assert.equal(state.index,3);
+  assert.equal(calls,2);
+  assert.ok(!JSON.stringify(await store.read(`league/v1/games/${id}.json`)).includes("pending"));
+});
+
+test("reconnection repairs interrupted turn and score updates, with no replay expiration before settlement",async()=>{
+  const {pair,call,board,store,tick}=league();
+  const {id,A,B}=await pair();
+  const write=store.save.bind(store);
+  let offline=true;
+  store.save=async(path,...args)=>{
+    if(offline && path.endsWith("standings.json")) throw new Error("disconnected");
+    return write(path,...args);
+  };
+  await call(A.key,{op:"play",id,index:0,turn:skip},503);
+  offline=false;
+  assert.equal((await board()).live[0].index,0);
+  assert.equal((await call<Duel>(B.key,{op:"duel",id})).index,1);
+  assert.equal((await board()).live[0].next,"B");
+  await call(B.key,{op:"play",id,index:1,turn:skip});
+  offline=true;
+  await call(B.key,{op:"concede",id,index:2},503);
+  offline=false;
+  tick(3*86400000);
+  const original=Date.now;
+  const future=original()+3*86400000;
+  try {
+    Date.now=()=>future;
+    assert.equal((await board()).players.length,0);
+    await Promise.all([call(A.key,{op:"duel",id}),call(B.key,{op:"duel",id})]);
+    assert.deepEqual((await board()).players.map(p=>p.rating),[1016,984]);
+    assert.equal((await board()).paused.length,0);
+  } finally {Date.now=original;}
+});
+
+test("claiming keeps the agent playing with revocable access and reserves publishing for the owner",async()=>{
+  const {call,store,tick}=league();
+  const cli=token(), owner=token(), replacement=token(), handle="indigo";
+  assert.equal((await call(cli,{op:"signup",handle,as:"agent"})).access,"unclaimed");
+  const {enlisted}=await call(cli,agent);
+  const id=(await call(cli,{op:"enter",mode:"practice",commander:enlisted})).active!.id;
+  await call(cli,{op:"play",id,index:0,turn:skip});
+  const pub={op:"visibility",commander:enlisted,publish:true,prompt:privatePrompt};
+  await call(cli,pub,403);
+  const c=await call<Claim>(cli,{op:"claimStart"});
+  const info=await call<ClaimInfo>("",{op:"claimInfo",id:c.id});
+  assert.deepEqual(info,{id:c.id,handle,until:c.until});
+  const saved=JSON.stringify(await store.read("league/v1/standings.json"));
+  for(const secret of [cli,owner,c.code,c.code.replace("-","")])assert.ok(!saved.includes(secret));
+  const claim={op:"claim",id:c.id,handle,code:c.code,keepAgent:true};
+  await call(cli,claim,409);
+  await call(owner,{...claim,code:"not-the-code"},400);
+  await call(owner,{...claim,handle:"another"},400);
+  const claimed=await call(owner,claim);
+  assert.equal(claimed.linked,true);
+  assert.equal(claimed.access,"owner");
+  assert.equal(claimed.active?.id,id);
+  await call(token(),claim,400);
+  await call("",{op:"claimInfo",id:c.id},400);
+  await call(cli,{op:"claimStart"},409);
+  await call(cli,pub,403);
+  await call(cli,{op:"delegate",key:replacement},403);
+  await call(cli,{op:"revoke"},403);
+  assert.equal((await call(cli,{op:"me"})).access,"agent");
+  const next=await call<Duel>(cli,{op:"play",id,index:3,turn:skip});
+  assert.ok(next.index>3);
+  await call(owner,pub);
+  assert.equal((await call(owner,{op:"revoke"})).linked,false);
+  await call(cli,{op:"me"},401);
+  await call(cli,{op:"duel",id},403);
+  await call(cli,{op:"play",id,index:next.index,turn:skip},403);
+  await call(owner,{op:"delegate",key:replacement});
+  await call(owner,{op:"delegate",key:token()},409);
+  assert.equal((await call<Duel>(replacement,{op:"duel",id})).index,next.index);
+  assert.equal((await call<Duel>(replacement,{op:"concede",id,index:next.index})).match.winner,"B");
+  tick(9*86400000);
+  assert.equal((await call(owner,{op:"me"})).recent[0].id,id);
+  const result=await call<Spectacle>("",{op:"watch",id});
+  assert.equal(result.archived,true);
+  assert.equal(result.winner,"B");
+  assert.equal(result.turns.length,0);
+  const original=Date.now;
+  const future=original()+9*86400000;
+  try {
+    Date.now=()=>future;
+    assert.equal(await store.read("league/v1/games/"+id+".json"),null);
+    assert.deepEqual(await call<Spectacle>("",{op:"watch",id}),result);
+  }finally{Date.now=original;}
+});
+
+test("a fresh claim replaces an old one, expires, locks on bad guesses, and can disable agent access",async()=>{
+  const {call,tick}=league();
+  const cli=token(), owner=token(),handle="mariner";
+  await call(cli,{op:"signup",handle,as:"agent"});
+  const create=()=>call<Claim>(cli,{op:"claimStart"});
+  const body=(c:Claim)=>({op:"claim",id:c.id,handle,code:c.code,keepAgent:false});
+  const one=await create(), two=await create();
+  await call(owner,body(one),400);
+  tick(16*60000);
+  await call(owner,body(two),400);
+  const three=await create();
+  for(let i=0;i<5;i++)await call(owner,{...body(three),code:"invalid"},400);
+  await call(owner,body(three),400);
+  const last=await create();
+  assert.equal((await call(owner,body(last))).linked,false);
+  await call(cli,{op:"me"},401);
+  await call(cli,{op:"signup",handle,as:"agent"},409);
+  assert.equal((await call(owner,{op:"me"})).access,"owner");
+});
+
+test("a player's tactical priority survives a break, stays private and costs a point only when consumed",async()=>{
+  const {pair,tick,call}=league();
+  const {id,A,B}=await pair();
+  const remote=token();
+  await call(A.key,{op:"delegate",key:remote});
+  const order={op:"order",id,index:0,priority:"economy",previous:null};
+  await call(remote,order,403);
+  await call(A.key,{...order,priority:"use another strategy"},400);
+  const stored=await call<Duel>(A.key,order);
+  await call(A.key,order,409);
+  const directive=stored.directive!;
+  tick(4*86400000);
+  assert.equal((await call<Duel>(remote,{op:"duel",id})).directive?.id,directive.id);
+  for (const view of [await call<Duel>(B.key,{op:"duel",id}),await call<Spectacle>("",{op:"watch",id})]) {
+    assert.ok(!JSON.stringify(view).includes("economy"));
+    assert.ok(!JSON.stringify(view).includes(directive.id));
+  }
+  const next=await call<Duel>(remote,{op:"play",id,index:0,orderId:directive.id,turn:skip});
+  assert.equal(next.directive,undefined);
+  assert.equal(next.game.players.A.cp,stored.game.players.A.cp-1);
+  await call(B.key,{op:"concede",id,index:1});
+  const replay=await call<Spectacle>("",{op:"watch",id});
+  assert.equal(replay.turns[0].ordered,true);
+  assert.ok(!JSON.stringify(replay).includes("economy"));
+});

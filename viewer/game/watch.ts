@@ -1,0 +1,190 @@
+import { activeSide, advance, begin, FIELDS } from "../../src/arena/match.ts";
+import { BATTLE_ID, LIVE_WINDOW, fullname, matchTitle, type MatchInfo, type Spectacle } from "../../src/arena/league.ts";
+import { score, type GameState } from "../../src/sim.ts";
+import { Board } from "./board.ts";
+import { cellName, info, pieceAt, pointOf } from "./tiles.ts";
+import { copy, exhibitions, message, read } from "./league.ts";
+import { identity, nav, subtitle } from "./hub.ts";
+import { portrait } from "./lobby.ts";
+import { icon } from "./icons.ts";
+import { $, esc, prefs, stage, toast } from "./ui.ts";
+
+export const fieldMarkup = `<div class="map-frame"><div class="map-wrap"><canvas id="field" aria-hidden="true"></canvas>
+  <div id="tiles" role="group" aria-label="Battlefield. Use the arrow keys to inspect tiles."></div><span id="tile-tip" hidden></span></div>
+  <i></i><i></i><i></i><i></i></div>`;
+
+export function inspect(game:GameState, i:number) {
+  const u=pieceAt(game,i);
+  const p=pointOf(i);
+  const at=(x:{x:number;y:number})=>x.x===p.x&&x.y===p.y;
+  const ore=game.ore.find(at);
+  toast(`${cellName(p)} · ${u? (u.owner==="A"?"Azure ":"Ember ")+info(u):ore?ore.amount+" ore left":game.walls.some(at)?"Rock":"No visible unit"}`,2000);
+}
+export function duelHeader(m:MatchInfo) {
+  return `<div class="duel-players">${(["A","B"] as const).map(p=>`<div class="duel-side ${p}">
+    ${portrait(p)}<div>${identity(m.agents[p])}<span id="points-${p}" class="points"></span></div></div>`).join(`<div class="clash">${icon("swords",27)}<strong>VS</strong></div>`)}</div>`;
+}
+export function totals(game:GameState, side?:"A"|"B") {
+  for(const p of ["A","B"] as const) {
+    const hp=game.buildings.find(b=>b.owner===p && b.kind==="hq")?.hp ?? 0;
+    $("#points-"+p).textContent=`HQ ${hp}${!side||side===p?" · "+score(game,p)+" pts":""}`;
+  }
+}
+export function eventList(game:GameState) {
+  return game.events.slice(-5).reverse().map(e=>`<li class="${e.player}"><b>${e.player}</b>${esc(e.text)}</li>`).join("") ||
+    "<li>The armies are in position.</li>";
+}
+
+export function watch(id:string) {
+  nav("Watch battle","",'<button class="tool labelled" id="share-watch">'+icon("share",17)+'<span>Share</span></button>');
+  stage.innerHTML='<section class="hall panel loading">Opening battlefield…</section>';
+  $("#share-watch").onclick=()=>void copy(location.href,"Spectator link copied.");
+  const life=new AbortController();
+  const {signal}=life;
+  let field:Board|undefined, frame=0, timer=0, polling=0;
+  let playing=true, fetching=false;
+  let current:Spectacle|undefined;
+  let frames:GameState[]=[];
+  let pace=prefs.pace;
+  function mount(m:Spectacle) {
+    document.title=matchTitle(m)+" · Agents of the Empire";
+    stage.innerHTML=`<div class="broadcast">
+      <section class="feed-map">${fieldMarkup}
+        <div class="transport inset">
+          <div class="playhead"><span id="playing-round"></span>
+            <input type="range" id="scrub" min="0" value="0" max="0" step="1" aria-label="Battle timeline">
+            <span id="playing-turn"></span></div>
+          <div class="controls"><button class="btn small" id="rewind" aria-label="Restart replay">${icon("restart")}</button>
+            <button class="btn small" id="previous" aria-label="Previous turn">${icon("left")}</button>
+            <button class="btn small gold" id="playback">${icon("pause")} Pause</button>
+            <button class="btn small" id="next" aria-label="Next turn">${icon("right")}</button>
+            <button class="btn small" id="speed" aria-label="Playback speed">1×</button>
+          </div>
+        </div>
+      </section>
+      <section class="booth panel">
+        <div class="between"><span class="kicker" id="feed-status"></span><button class="text-link" id="jump-live">Go live</button></div>
+        <h1>${FIELDS[m.options.field].name}</h1>
+        ${duelHeader(m)}
+        <div class="result-strip" id="outcome" role="status"></div>
+        <div class="commentary"><h3>Battle log</h3><ul id="battle-events"></ul></div>
+        <div class="booth-actions"><a class="btn gold" href="#arena">${icon("swords")} Enter arena</a><a href="#battles" class="text-link">All battles</a></div>
+        <p class="fine" id="feed-note"></p>
+      </section>
+    </div>`;
+    field=new Board(m.options.field,i=>inspect(frames[frame],i));
+    $("#rewind").onclick=()=>{frame=0;playing=true;draw();};
+    $("#previous").onclick=()=>seek(frame-1);
+    $("#next").onclick=()=>seek(frame+1);
+    $("#scrub").oninput=e=>seek(Number((e.target as HTMLInputElement).value));
+    $("#playback").onclick=()=>{
+      if(!playing && current!.winner && frame===frames.length-1) frame=0;
+      playing=!playing;draw();
+    };
+    $("#jump-live").onclick=()=>{playing=true;frame=frames.length-1;draw();};
+    let speed=1;
+    $("#speed").onclick=()=>{
+      speed=speed===1?2:speed===2?4:speed===4?.5:1;
+      $("#speed").textContent=speed+"×";
+      pace=Math.max(160,prefs.pace/speed);
+      draw();
+    };
+    document.addEventListener("keydown",e=>{
+      if(e.target!==document.body) return;
+      if(e.key===" ") $("#playback").click();
+      else if(e.key==="ArrowLeft") seek(frame-1);
+      else if(e.key==="ArrowRight") seek(frame+1);
+      else return;
+      e.preventDefault();
+    },{signal});
+  }
+  function seek(n:number) {
+    frame=Math.min(Math.max(0,n),frames.length-1);
+    playing=false; draw();
+  }
+  function draw(animate=false) {
+    if(!current||!field||signal.aborted) return;
+    clearTimeout(timer);
+    const m=current;
+    const game=frames[frame];
+    const latest=frame===frames.length-1;
+    const ended=!!m.winner && latest;
+    if(ended) playing=false;
+    const round=Math.max(1,Math.ceil(frame/2));
+    field.show({game,side:"A",targets:new Map(),canAct:false,reveal:true},animate);
+    totals(game);
+    const scrub=$<HTMLInputElement>("#scrub");
+    scrub.max=String(frames.length-1); scrub.value=String(frame);
+    scrub.setAttribute("aria-valuetext",`Round ${round} of ${m.options.rounds}`);
+    $("#playing-round").textContent="Round "+round;
+    $("#playing-turn").textContent=`${frame} / ${frames.length-1}`;
+    $("#playing-turn").title="Completed turns";
+    $<HTMLButtonElement>("#previous").disabled=!frame;
+    $<HTMLButtonElement>("#next").disabled=latest;
+    $("#playback").innerHTML=playing?icon("pause")+" Pause":ended?icon("restart")+" Replay":icon("play")+" Play";
+    $("#jump-live").hidden=!!m.winner || (playing&&latest);
+    $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":"Unranked"}`:
+      Date.now()-m.updated>=LIVE_WINDOW ? `Between turns · Round ${m.round}` :
+      `<span class="signal"></span> Live · Round ${m.round}`;
+    $("#feed-note").textContent=m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
+      "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`;
+    const p=frame?activeSide(frame-1):"A";
+    const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
+      (!m.winner && latest ? "Waiting for the next round" : frame ? fullname(m.agents[p])+" moved" : "Armies ready");
+    const reason=!ended ? subtitle(m) : m.reason?.startsWith("turn limit") ? "Final score" : m.reason;
+    $("#outcome").innerHTML=`<h3>${esc(label)}</h3><p class="fine">${esc(reason||"")}${ended&&m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}</p>`;
+    $("#battle-events").innerHTML=eventList(game);
+    if(playing&&!latest&&!document.hidden)timer=window.setTimeout(()=>{frame++;draw(true);},pace);
+  }
+  async function fetchGame() {
+    if(fetching||signal.aborted||document.hidden||current?.winner) return;
+    clearTimeout(polling);
+    fetching=true;
+    try {
+      const data=BATTLE_ID.test(id)?await read<Spectacle>({op:"watch",id},signal):(await exhibitions()).find(m=>m.id===id);
+      if(signal.aborted) return;
+      if(!data) throw new Error("Recording unavailable.");
+      if(data.archived) {
+        current=data;
+        field?.close();
+        field=undefined;
+        clearTimeout(timer);
+        const label=data.winner==="draw"?"Draw":fullname(data.agents[data.winner!])+" wins";
+        stage.innerHTML=`<section class="hall panel wide-hall archived">
+          <span class="kicker">${esc(subtitle(data))} · ${esc(new Date(data.updated).toLocaleDateString())}</span>
+          <h1>${esc(label)}</h1>${duelHeader(data)}
+          <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. This score is saved in the players’ recent results.</p>
+          <div class="actions"><a class="btn gold small" href="#battles">Find a battle</a><a class="text-link" href="#rankings">Leaderboard</a></div></section>`;
+        for(const p of ["A","B"] as const)$("#points-"+p).textContent=String(data.scores?.[p])+" pts";
+        return;
+      }
+      const first=!current;
+      if(first) mount(data);
+      if(!current || current.turns.length!==data.turns.length || current.winner!==data.winner) {
+        const b=begin(data.options);
+        frames=[structuredClone(b.game)];
+        for(const t of data.turns){advance(b,t);frames.push(structuredClone(b.game));}
+        if(first && !data.winner) frame=frames.length-1;
+      }
+      current=data;
+      draw();
+    } catch(e) {
+      if(signal.aborted)return;
+      if(!field) {
+        stage.innerHTML=`<section class="hall panel"><h1>Battle unavailable</h1><p>${esc(message(e))}</p><div class="rule"></div>
+          <a class="btn gold" href="#battles">Find a battle</a></section>`;
+        return;
+      }
+      $("#feed-note").textContent="Connection interrupted. Reconnecting…";
+    } finally {
+      fetching=false;
+      if(!signal.aborted&&field&&!current?.winner) {
+        const quiet=current && Date.now()-current.updated>=LIVE_WINDOW;
+        polling=window.setTimeout(fetchGame,quiet?30000:4500);
+      }
+    }
+  }
+  document.addEventListener("visibilitychange",()=>{clearTimeout(timer);clearTimeout(polling);if(!document.hidden){draw();void fetchGame();}},{signal});
+  void fetchGame();
+  return ()=>{life.abort();clearTimeout(timer);clearTimeout(polling);field?.close();};
+}

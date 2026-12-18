@@ -36,7 +36,6 @@ class Match {
   private archive?: Archive;
   private saved = false;
   private busy = false;
-  private shared?: { day: string; remaining: number };
   private auto = false;
   private stopped = false;
   private wideView = true;
@@ -82,7 +81,6 @@ class Match {
     if (this.s.room && !this.s.room.players.B) this.wait();
     else if (this.s.mode === "pass" && this.s.battle!.turns.length) this.curtain();
     else this.mount();
-    if (this.s.reconnectModel) toast("Resumed in manual mode. Choose your commander to reconnect a model.", 6500);
     this.schedulePoll();
   }
   close() {
@@ -205,32 +203,30 @@ class Match {
       $("#results").onclick = () => this.results();
       return;
     }
-    const bar = panel.driveBar(driver, !this.busy && !this.pending);
+    const bar = panel.driveBar(driver);
+    const actor = this.s.drivers[this.actor];
+    const personal = (this.mine || this.s.mode === "solo") && actor.mode === "AI model";
     if (this.blocked) {
       el.innerHTML = bar + `<p class="error" role="alert">${esc(this.blocked)}</p><div class="commit">
         <button class="btn gold" id="retry">Retry</button>
-        <button class="btn" id="fallback">${this.pending ? "Edit orders" : this.mine ? "Take control" : "Use CPU opponent"}</button></div>`;
+        ${this.pending && driver.mode === "Manual" ? '<button class="btn" id="edit-orders">Edit orders</button>' :
+          personal && !this.pending ? '<button class="btn" id="reconnect-ai">Check key</button>' : ""}</div>`;
       $("#retry").onclick = () => {
         this.blocked = "";
         if (this.pending) void this.submit(this.pending);
         else void this.runDriver();
       };
-      $("#fallback").onclick = () => {
+      if ($("#edit-orders")) $("#edit-orders").onclick = () => {
         this.blocked = "";
         this.pending = undefined;
-        if (this.mine) this.change({ ...driver, mode:"Manual", key:"" },me);
-        else this.change(bot(),this.actor);
+        this.render();
       };
-    } else if (!this.mine && this.s.needsOpponent) {
-      el.innerHTML = bar + `<div class="complete">
-          <h3>Reconnect opponent</h3>
-          <p class="fine">The AI key and mission were cleared when you left. Choose who plays this turn.</p>
-        </div><div class="commit">
-          <button class="btn" id="free-opponent">Use free CPU</button>
-          <button class="btn gold" id="reconnect-opponent">Set up AI</button>
-        </div>`;
-      $("#free-opponent").onclick = () => this.change(bot(),"B");
-      $("#reconnect-opponent").onclick = () => this.edit("B",true);
+      if ($("#reconnect-ai")) $("#reconnect-ai").onclick = () => this.edit(this.actor);
+    } else if (personal && !actor.key) {
+      el.innerHTML = bar + `<div class="complete"><h3>Reconnect ${esc(name)}</h3>
+          <p class="fine">Your API key and mission were cleared when you left. Enter them again to resume.</p>
+        </div><button class="btn gold full" id="reconnect-ai">Reconnect model</button>`;
+      $("#reconnect-ai").onclick = () => this.edit(this.actor);
     } else if (this.busy || !this.mine) {
       const info = this.busy ? this.model ? "Commander is deciding…" : "Resolving orders…" :
         this.s.room ? "Waiting for orders…" : "Preparing a move…";
@@ -250,7 +246,6 @@ class Match {
       el.innerHTML = bar + panel.automated(driver,game.players[me].cp,this.auto,this.orders[me],this.reports[me],this.watching,this.modelUsage());
       this.bindOrders();
     }
-    $("#switch").onclick = () => this.edit(me);
     // The command panel is replaced as the selection changes. Leave a
     // keyboard player on the same control or focus the next ready piece.
     if (refocus && !modal.open) {
@@ -262,22 +257,16 @@ class Match {
   }
 
   private modelUsage() {
-    let personal = 0, shared = 0;
+    let personal = 0;
     for (let i=this.pos.index; i<this.s.options.rounds*2; i++) {
       const p = activeSide(i);
       if (this.s.mode !== "solo" && p !== this.me) continue;
       const d = this.s.drivers[p];
       if (d.mode !== "AI model") continue;
-      if (d.provider === "shared") shared++;
-      else personal++;
+      personal++;
     }
     const parts: string[] = [];
     if (personal) parts.push(`Auto-play can use up to ${personal} paid request${personal === 1 ? "" : "s"}.`);
-    if (shared) {
-      const n = this.shared?.day === new Date().toISOString().slice(0,10) ? this.shared.remaining : undefined;
-      parts.push(n === undefined ? "One shared request per AI turn." : n === 0 ? "No shared requests left today." :
-        `Up to ${n} shared request${n === 1 ? "" : "s"} left today.`);
-    }
     return parts.join(" ");
   }
 
@@ -416,16 +405,12 @@ class Match {
     else send();
   }
 
-  private edit(p: PlayerId, model = false) {
-    if (this.busy || this.pending) return;
+  private edit(p: PlayerId) {
+    if (this.busy || this.pending || this.s.drivers[p].mode !== "AI model") return;
     this.auto = false;
     clearTimeout(this.stepTimer);
-    const initial = this.s.drivers[p];
-    void editDriver(model ? { ...initial, mode:"AI model" } : initial, next => {
-      if (this.stopped || this.pos.game.winner) return;
-      if (p === this.me && this.actions.length && next.mode !== "Manual") {
-        confirmAction("Discard planned moves?", "Your new commander will choose all moves for this turn.", "Switch", () => this.change(next,p));
-      } else this.change(next,p);
+    void editDriver(this.s.drivers[p], next => {
+      if (!this.stopped && !this.pos.game.winner && next.mode === "AI model") this.change(next,p);
     },p !== this.me);
     modal.addEventListener("close", () => {
       if (this.stopped) return;
@@ -437,7 +422,6 @@ class Match {
   private change(next: Driver,p: PlayerId) {
     this.auto = false;
     this.s.drivers[p] = next;
-    if (p === "B") this.s.needsOpponent = false;
     saveSession(this.s);
     this.cpu[p] = makeBot(next,this.s.seed);
     this.orders[p] = this.notes[p] = this.reports[p] = "";
@@ -451,9 +435,8 @@ class Match {
     clearTimeout(this.stepTimer);
     if (this.stopped || !this.board || this.pos.game.winner || this.blocked || this.busy || this.pending) return;
     const foe = !this.mine && this.s.mode === "solo";
-    if (foe && this.s.needsOpponent) return;
     if (!foe && !(this.mine && this.auto && !this.manual)) return;
-    if (this.s.drivers[this.actor].mode === "AI model" && document.hidden) return;
+    if (this.s.drivers[this.actor].mode === "AI model" && (document.hidden || !this.s.drivers[this.actor].key)) return;
     const ms = foe && !this.auto ? Math.min(875,prefs.pace) : prefs.pace;
     this.stepTimer = window.setTimeout(() => {
       if (modal.open) { this.schedule(); return; }
@@ -464,7 +447,7 @@ class Match {
   private async runDriver() {
     if (this.busy || this.pos.game.winner || this.stopped || (!this.mine && this.s.mode !== "solo")) return;
     const p = this.actor, driver = this.s.drivers[p];
-    if (driver.mode === "Manual" || (driver.mode === "AI model" && document.hidden)) return;
+    if (driver.mode === "Manual" || (driver.mode === "AI model" && (document.hidden || !driver.key))) return;
     clearTimeout(this.stepTimer);
     const order = this.orders[p];
     this.busy = true;
@@ -488,9 +471,6 @@ class Match {
     if (generation !== this.revision || this.stopped) return;
     this.model = undefined;
     this.busy = false;
-    if (typeof proposed.sharedRemaining === "number") {
-      this.shared = { day:new Date().toISOString().slice(0,10), remaining:proposed.sharedRemaining };
-    }
     this.notes[p] = proposed.plan;
     this.reports[p] = proposed.thoughts + (proposed.rejected ? ` · ${proposed.rejected} blocked` : "");
     await this.submit({ actions:proposed.actions, ordered:!!order });
@@ -650,7 +630,7 @@ class Match {
   private menu() {
     if (this.pos.game.winner) { this.results(); return; }
     panel.matchMenu(this.s,this.me,() => confirmAction("Resign match?", "Your opponent will win this game.", "Resign", () => void this.forfeit()),
-      () => this.edit("B"),this.canWatch ? this.watching : undefined);
+      this.canWatch ? this.watching : undefined);
     $("#open-guide").onclick = () => guide();
     if ($("#watch")) $("#watch").onclick = () => {
       this.wideView = !this.wideView;

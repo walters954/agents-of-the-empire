@@ -83,8 +83,8 @@ export async function roomRequest(store: Store, d: Record<string, unknown>, auth
       const turn = parseTurn(d.turn);
       if (!turn) throw new ApiError(400, "Invalid turn. Check the moves and try again.");
       if (turn.ordered && !battle.game.players[seat].cp) throw new ApiError(400, "No command points left.");
-      const control = CONTROLS.find(c => c === d.control);
-      if (control) r.players[seat]!.control = control;
+      if (d.control !== undefined && d.control !== r.players[seat]!.control)
+        throw new ApiError(409, "Commander control is fixed for this battle.");
       const logs = advance(battle, turn);
       rejected = logs.filter(l => l.result.startsWith("error")).length;
       // Everything necessary for replay is in the move history.

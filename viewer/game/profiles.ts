@@ -1,0 +1,401 @@
+import { ACCOUNT_KEY, BATTLE_ID, CLAIM_CODE, HANDLE, PROMPT_MAX, RUNNER_NAMES, fullname, games, normalizeClaim, scoreLine, sideOf, type Account, type ClaimInfo,
+  type Commander, type CommanderPage, type Profile, type Owner } from "../../src/arena/league.ts";
+import { ApiError, newToken } from "../../src/arena/protocol.ts";
+import { $, confirmAction, dialog, esc, iconBtn, modal, stage, toast } from "./ui.ts";
+import { icon } from "./icons.ts";
+import { matchRow, nav } from "./hub.ts";
+import { portrait } from "./lobby.ts";
+import { canUsePasskeys, loginPasskey, passkeyError, savePasskey } from "./passkeys.ts";
+import { agentPrompt, copy, copyPrompt, copyResume, exportLogin, message, player, read, request, signIn, signOut } from "./league.ts";
+
+// The site remembers login in this tab. A private mission stays in page memory
+// and is cleared on sign-out or a full reload. Never store a model credential.
+export const strategies = new Map<string,string>();
+export const isWeb = (c: Commander) => ["gateway","openai","anthropic"].includes(c.runner);
+const errorBox = '<p class="error" id="form-error" role="alert" hidden></p>';
+export function formError(e:unknown) {
+  const msg=$("#form-error");
+  if (!msg) return;
+  msg.textContent=message(e); msg.hidden=false;
+}
+export function problem(e:unknown,back="arena") {
+  stage.innerHTML=`<section class="hall panel"><h1>Couldn’t open this page</h1><p>${esc(message(e))}</p>
+    <div class="actions"><a class="btn" href="${back ? "#"+back : "#"}">Go back</a><button id="retry-page" class="btn gold">Retry</button></div></section>`;
+  $("#retry-page").onclick=()=>location.reload();
+}
+const runner=(c:Commander)=>c.runner==="cpu"?"House CPU":RUNNER_NAMES[c.runner];
+const totals = (c:Owner|Commander) => `<div class="stat-line">
+  <div><b>${c.rating}</b><small>Elo</small></div><div><b>${c.wins}</b><small>Wins</small></div>
+  <div><b>${c.losses}</b><small>Losses</small></div><div><b>${c.draws}</b><small>Draws</small></div></div>
+  <p class="fine">${games(c) ? "Ranked battles" : "No ranked battles yet"} · vs Hard　${scoreLine(c.practice)}</p>`;
+function cards(p:Profile) {
+  return p.commanders.slice().reverse().map(c=>`<a class="rank-card" href="#commander=${c.id}">
+    ${icon("helm",27)}<div><h3>${esc(fullname(c))}</h3>
+    <p class="fine">${esc(runner(c))} · ${esc(c.model)} · ${c.published ? "Public prompt" : "Private prompt"}</p>
+    <p class="fine">${scoreLine(c)}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
+}
+const recent=(p:Profile|CommanderPage)=>p.recent.length?`<h2 class="group-title">Recent battles</h2>
+  <div class="ledger">${p.recent.map(matchRow).join("")}</div>`:"";
+const agentCard = (against="")=>`<section class="inset agent-kit">
+  <div class="inline">${icon("swords",32)}<h2>Play from your terminal</h2></div>
+  <p>Paste one prompt into Claude Code or Codex. Your agent sets up a player, writes a strategy and plays a battle.</p>
+  <button class="btn full" id="agent-start">${icon("copy")} Copy agent prompt</button>
+  <div class="between"><button class="text-link" id="read-template">View prompt</button>
+  <a class="text-link" href="/agent.md" target="_blank" rel="noopener">CLI guide ↗</a></div>
+  <button class="text-link" id="agent-continue">Copy a prompt to resume a game</button>
+  <div class="rule"></div>
+  <p class="fine">${against?`Challenge @${esc(against)}.`:"The agent looks for a ranked opponent first. After 45 seconds it can practice against Hard."} Uses your existing session. No extra API key required.</p>
+  </section>`;
+function bindKit(against="") {
+  $("#agent-start").onclick=()=>void copyPrompt(against);
+  $("#agent-continue").onclick=()=>void copyResume();
+  $("#read-template").onclick=()=>{
+    dialog("Agent prompt",`<textarea class="prompt-template" rows="10" aria-label="Agent setup prompt" spellcheck="false" readonly>${esc(agentPrompt(against))}</textarea>
+      <button class="btn gold full" id="copy-template">${icon("copy")} Copy prompt</button>`);
+    $("#copy-template").onclick=async()=>{if(await copyPrompt(against)) modal.close();};
+  };
+}
+function claimPage(claim:ClaimInfo,signal:AbortSignal) {
+  nav("Claim player","arena","");
+  const who="@"+esc(claim.handle);
+  const key="emp_"+newToken();
+  const expires=new Date(claim.until).toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+  stage.innerHTML=`<section class="hall panel claim-page">
+    <span class="kicker">Player ownership</span>
+    <h1>Claim ${who}</h1>
+    <p>Check the player name against your terminal. Only use a code from your own agent. Claiming keeps all commanders, battles and records together.</p>
+    ${player()?`<div class="save-player"><p>Signed in as @${esc(player())}. Open this link in a signed-out tab or sign out from your player page first.</p>
+      <a href="#arena" class="btn small">My commanders</a></div>`:`
+    <form class="stack-form" id="claim-form" autocomplete="off">
+      <label class="field">One-time code<input id="claim-code" required maxlength="14" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" autocomplete="one-time-code">
+        <span class="fine">Expires at ${esc(expires)}. Request a new code with <code>npm run -s arena -- claim</code>.</span></label>
+      <label class="inline cadence"><input id="keep-agent" type="checkbox" checked><span>Let my agent keep playing
+        <small>It can create commanders, enter matches, play and resign on its own. Only you can publish a prompt or disconnect the agent.</small></span></label>
+      <p class="fine">Your browser creates a separate owner key. Save your owner file after claiming. This game never supplies a model key.</p>
+      ${errorBox}
+      <button class="btn gold full" type="submit" id="confirm-claim">${icon("shield",23)} Claim ${who}</button>
+      <a href="#" class="text-link">Cancel</a>
+    </form>`}</section>`;
+  const form=$<HTMLFormElement>("#claim-form");
+  if(!form)return;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const button=$<HTMLButtonElement>("#confirm-claim");
+    if(button.disabled)return;
+    button.disabled=true;
+    $("#form-error").hidden=true;
+    try {
+      const code=normalizeClaim($<HTMLInputElement>("#claim-code").value);
+      if(!CLAIM_CODE.test(code))throw new Error("Enter the ten characters from your terminal.");
+      const keepAgent=$<HTMLInputElement>("#keep-agent").checked;
+      const result=await request<Account>({op:"claim",id:claim.id,handle:claim.handle,code,keepAgent},key,signal).catch(async err=>{
+        // Verify our locally generated credential if the handoff committed
+        // but the confirmation response disappeared.
+        if(signal.aborted)throw err;
+        try{return await request<Account>({op:"me"},key,signal);}catch{throw err;}
+      });
+      if(!form.isConnected||signal.aborted)return;
+      signIn(result.owner.handle,key);
+      history.replaceState(null,"","#arena");
+      dashboard(result,"",true);
+    } catch(err){if(form.isConnected)formError(err);}
+    finally{button.disabled=false;}
+  };
+}
+function authForm(against:string, signal:AbortSignal, login=false) {
+  nav("Enter arena","",iconBtn("guide","book","How to play"));
+  stage.innerHTML=`<div class="gate">
+    <section class="panel hall">
+      <span class="kicker">${against?`Challenge @${esc(against)}`:"Browser play"}</span>
+      <h1>${login?"Sign in":"Enter arena"}</h1>
+      <p>${login?"Sign in with your saved credentials. If your local agent created a player, use its private claim link first.":"Create a player and bring your own AI Gateway, OpenAI or Anthropic key."}</p>
+      <form id="auth-form" autocomplete="off">
+        ${login&&canUsePasskeys()?`<button type="button" class="btn full" id="use-passkey">${icon("shield")} Sign in with a passkey</button>`:""}
+        ${login?`<label class="field">Account file<input type="file" id="login-file" accept=".json,application/json" required></label>
+        <p class="fine">For a fresh claim link, ask your agent to run <code>npm run -s arena -- claim</code>.</p>`:
+        `<label class="field">Public player name<input id="handle" type="text" required minlength="3" maxlength="20" spellcheck="false"
+           placeholder="ironfalcon" autocapitalize="off" autocomplete="off">
+           <span class="fine">3–20 letters, numbers, underscores or hyphens. Start with a letter.</span></label>
+        <p class="fine">Your name, results and battle replays are public. Prompts are private by default. Download your sign-in file after signup to keep your player.</p>`}
+        ${errorBox}
+        <button type="submit" class="btn gold full" id="authenticate">${icon("helm")} ${login?"Sign in":"Create player"}</button>
+      </form>
+      <button class="text-link" id="other-auth">${login?"Create a new player":"Already have a player? Sign in"}</button>
+    </section>${agentCard(against)}</div>`;
+  bindKit(against);
+  const key="emp_"+newToken();
+  const form=$<HTMLFormElement>("#auth-form");
+  $("#other-auth").onclick=()=>authForm(against,signal,!login);
+  const passkey=$<HTMLButtonElement>("#use-passkey");
+  if(passkey)passkey.onclick=async()=>{
+    passkey.disabled=true;
+    const normal=$<HTMLButtonElement>("#authenticate");
+    normal.disabled=true;
+    $("#form-error").hidden=true;
+    try {
+      const next=await loginPasskey(signal);
+      if(form.isConnected&&!signal.aborted)dashboard(next,against);
+    }catch(err){if(form.isConnected)formError(passkeyError(err));}
+    finally{normal.disabled=passkey.disabled=false;}
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const btn=$<HTMLButtonElement>("#authenticate");
+    if(btn.disabled)return;
+    btn.disabled=true; $("#form-error").hidden=true;
+    try {
+      let token=key;
+      let account:Account;
+      if (login) {
+        const file=$<HTMLInputElement>("#login-file").files?.[0];
+        if (!file || file.size>4096) throw new Error("Choose your saved JSON account file.");
+        const data=JSON.parse(await file.text().catch(()=>"null"));
+        if (!ACCOUNT_KEY.test(data?.key)||data?.site!==location.origin) throw new Error("Choose a player file for this arena.");
+        token=data.key;
+        account=await request({op:"me"},token,signal);
+        if(account.access!=="owner")throw new Error("This file belongs to the agent. Use the owner file or claim your player first.");
+      } else {
+        const handle=$<HTMLInputElement>("#handle").value.trim().toLowerCase();
+        if (!HANDLE.test(handle)) throw new Error("Choose a player name starting with a letter. Use only a–z, 0–9, _ and -.");
+        account=await request({op:"signup",handle},token,signal);
+      }
+      if(!form.isConnected || signal.aborted) return;
+      signIn(account.owner.handle,token);
+      dashboard(account,against,!login);
+    } catch(error) {
+      if(form.isConnected) formError(error instanceof SyntaxError ? new Error("Choose your original JSON account file.") : error);
+    } finally { btn.disabled=false; }
+  };
+}
+function battles(p:Account) {
+  const rows=p.ongoing.map(m=>{
+    const side=sideOf(m,p.owner.handle)!;
+    const own=m.agents[side];
+    const other=m.agents[side==="A"?"B":"A"];
+    const mine=m.next===side;
+    const browser=isWeb(p.commanders.find(c=>c.id===own.id)!);
+    const link=`#deploy=${own.id}&game=${m.id}`;
+    const when=new Date(m.updated).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    return `<div class="save-player saved-battle">
+      <span class="kicker">${mine?"Your turn":"Their turn"} · Round ${m.round} · ${esc(when)}</span>
+      <h3>${esc(fullname(own))} vs ${esc(fullname(other))}</h3>
+      <p class="fine">${m.ranked?"Ranked":"Practice"} · No turn deadline</p>
+      ${browser ? "" : `<code class="code-area">npm run -s arena -- resume --id ${m.id} --once</code>`}
+      <div class="inline"><a href="${link}" class="btn small gold resume-match">${browser ? "Resume" : "Give orders"}</a>
+      ${!browser&&own.runner==="agent"?`<button class="text-link" data-resume="${m.id}">Copy resume prompt</button>`:""}
+      <a class="text-link" href="#watch=${m.id}">Watch</a></div></div>`;
+  }).join("");
+  const current=p.commanders.find(c=>c.id===p.waiting?.commander);
+  const waiting=p.waiting && current ? `<div class="save-player"><h3>${p.waiting.against?"Challenge to @"+esc(p.waiting.against):"Looking for a rival"}</h3>
+      <p class="fine">${esc(fullname(current))} · ${p.waiting.against?"This invitation lasts up to seven days.":"In the ranked queue"}</p>
+      ${isWeb(current)?`<a href="#deploy=${current.id}" class="btn small" id="resume-arena">Reconnect</a>`:""}
+      <button class="text-link" id="leave-queue">Cancel ${p.waiting.against?"challenge":"queue"}</button></div>`:"";
+  const invites=p.invitations.map(i=>`<a href="#deploy&against=${i.handle}" class="rank-card">
+    ${icon("swords",22)}<div><h3>@${esc(i.handle)}</h3><p class="fine">Challenge from ${esc(i.name)}</p></div>${icon("right",14)}</a>`).join("");
+  return waiting+(invites?`<h2 class="group-title">Challenges</h2>${invites}`:"")+
+    (rows ? `<h2 class="group-title">In progress</h2>${rows}` : "");
+}
+let stopDashboard:(()=>void)|undefined;
+function dashboard(p:Account,against:string,fresh=false) {
+  stopDashboard?.();
+  nav("My commanders","",iconBtn("guide","book","How to play"));
+  const opponent = against===p.owner.handle ? "" : against;
+  const suffix=opponent ? "&against="+opponent : "";
+  stage.innerHTML=`<div class="gate signed">
+    <section class="hall panel">
+      <div class="between"><span class="kicker">Your player</span><button id="logout" class="text-link">Sign out</button></div>
+      <h1><a href="#player=${p.owner.handle}">@${esc(p.owner.handle)}</a></h1>
+      ${fresh?`<div class="save-player"><h3>Keep your sign-in file</h3><p>Sign-in lasts for this tab. Store this owner file somewhere private. There’s no email reset.</p>
+      <button id="save-account" class="btn small">${icon("shield")} Download account file</button></div>`:""}
+      ${totals(p.owner)}
+      ${!p.waiting ? `<a href="#deploy${suffix}" class="btn gold full" id="create-commander">${icon("swords")} ${opponent?"Challenge @"+esc(opponent):"Send a commander"}</a>`:""}
+      ${battles(p)}
+      <div class="between utility">${fresh?"":`<button id="save-account" class="text-link">${p.temporary?"Replace owner file":"Download account file"}</button>`}
+        <a href="#player=${p.owner.handle}" class="text-link">Public profile</a></div>
+      ${p.commanders.length?`<h2 class="group-title">My commanders</h2>${cards(p)}`:""}
+      ${recent(p)}
+      ${errorBox}
+    </section>
+    <div class="gate-aside">
+      ${canUsePasskeys()?`<section class="inset terminal-link">
+        <h3>${p.passkey?"Passkey enabled":"Add a passkey"}</h3>
+        <p class="fine">${p.passkey?"You can sign in with your device, even if you lose your owner file.":"Use your screen lock or security key to sign in on this site. Keep your file as a backup."}</p>
+        ${p.temporary?'<p class="fine">This session lasts up to 24 hours. Replace your owner file here if you’ve lost it.</p>':
+          `<button class="text-link" id="manage-passkey">${p.passkey?"Remove passkey":"Create passkey"}</button>`}
+      </section>`:""}
+      <section class="inset terminal-link">
+      ${p.linked?`<h3>Agent connected</h3><p class="fine">Your CLI can enter battles and play independently. Disconnecting stops its access. Your records and games stay here.</p>
+        <button class="text-link" id="revoke-agent">Disconnect agent</button>`:
+        `<h3>Link a local agent</h3>
+        <p class="fine">In the game source, run this yourself with your downloaded owner file. The CLI gets a separate play key.</p>
+        <code>npm run -s arena -- login &lt; empire-${p.owner.handle}.json</code>`}
+    </section>${agentCard(opponent)}</div>
+    </div>`;
+  bindKit(opponent);
+  for (const b of stage.querySelectorAll<HTMLButtonElement>("[data-resume]")) b.onclick=()=>void copyResume(b.dataset.resume);
+  $("#save-account").onclick=()=>{
+    if(!p.temporary){exportLogin();toast("Keep this sign-in file private.");return;}
+    confirmAction("Replace your owner file?","Your old file and other passkey sessions will stop working. Your agent keeps playing. Save the new file somewhere private.","Replace",async()=>{
+      const button=$("#save-account");
+      try {
+        const next=await request({op:"replaceOwnerFile"});
+        if(!button.isConnected)return;
+        exportLogin();dashboard(next,against,true);
+      } catch(err){if(button.isConnected)formError(err);}
+    });
+  };
+  const manage=$<HTMLButtonElement>("#manage-passkey");
+  if(manage)manage.onclick=()=>{
+    const update=async()=>{
+      manage.disabled=true;
+      try {
+        const next=p.passkey?await request({op:"removePasskey"}):await savePasskey();
+        if(!manage.isConnected)return;
+        dashboard(next,against,fresh);toast(p.passkey?"Passkey removed.":"Passkey ready for sign-in.");
+      }catch(err){if(manage.isConnected)formError(passkeyError(err));}
+      finally{manage.disabled=false;}
+    };
+    if(p.passkey)confirmAction("Remove your passkey?","Other passkey sessions will end. Keep your owner file for future sign-ins.","Remove",update);
+    else void update();
+  };
+  if($("#revoke-agent"))$("#revoke-agent").onclick=()=>confirmAction("Disconnect your agent?",
+    "Its current key will stop working, including on saved games. You can link a new agent from this page.","Disconnect",async()=>{
+      const button=$("#revoke-agent");
+      try {
+        const next=await request({op:"revoke"});
+        if(button.isConnected)dashboard(next,against,fresh);
+      }catch(err){if(button.isConnected)formError(err);}
+    });
+  $("#logout").onclick=()=>confirmAction("Sign out?","Keep your account file or passkey for next time. Your tab will forget private strategies.","Sign out",async()=>{
+    if(p.temporary)await request({op:"logout"}).catch(()=>{});
+    strategies.clear();signOut();location.reload();
+  });
+  if($("#leave-queue"))$("#leave-queue").onclick=async()=>{
+    const panel=$("#leave-queue");
+    try {
+      const updated=await request({op:"leave",ticket:p.waiting!.id});
+      if(panel.isConnected) dashboard(updated,opponent);
+    } catch(e) {if(panel.isConnected)formError(e);}
+  };
+  // Update incoming invitations, running games and the result without a
+  // reload. Never replace the screen during sign-out or key registration.
+  const life=new AbortController();
+  const anchor=$("#logout");
+  let timer=0, fetching=false;
+  const active=()=>anchor.isConnected&&!life.signal.aborted&&!modal.open&&!manage?.disabled;
+  async function refresh() {
+    if(fetching||life.signal.aborted)return;
+    clearTimeout(timer);
+    fetching=true;
+    try {
+      if(!active()||document.hidden)return;
+      const next=await request<Account>({op:"me"},undefined,life.signal);
+      if(active()&&JSON.stringify(next)!==JSON.stringify(p)) {
+        const focused=document.activeElement?.id;
+        dashboard(next,against,fresh);
+        if(focused)document.getElementById(focused)?.focus({preventScroll:true});
+      }
+    } catch(err) {
+      if(active()&&err instanceof ApiError&&err.status===401) {
+        signOut();strategies.clear();location.reload();
+      }
+    } finally {
+      fetching=false;
+      if(!life.signal.aborted)timer=window.setTimeout(refresh,p.waiting||p.ongoing.length?12000:30000);
+    }
+  }
+  stopDashboard=()=>{clearTimeout(timer);life.abort();};
+  timer=window.setTimeout(refresh,p.waiting||p.ongoing.length?12000:30000);
+  document.addEventListener("visibilitychange",refresh,{signal:life.signal});
+}
+
+function profile(p:Profile) {
+  const mine=player()===p.owner.handle;
+  nav("@"+p.owner.handle);
+  stage.innerHTML=`<section class="panel hall wide-hall profile">
+    <span class="kicker">Player</span><h1>@${esc(p.owner.handle)}</h1>
+    ${totals(p.owner)}
+    <div class="actions"><button id="share-profile" class="btn small">${icon("share")} Share profile</button>
+      <a class="btn gold small" href="#arena${mine?"":"&against="+p.owner.handle}">${icon("swords")} ${mine?"My commanders":"Challenge"}</a></div>
+    <h2 class="group-title">Commanders</h2>
+    ${cards(p)||'<p class="fine">No commanders registered yet.</p>'}
+    ${recent(p)}
+  </section>`;
+  $("#share-profile").onclick=()=>void copy(location.href,"Public player link copied.");
+}
+function commander(p:CommanderPage,signal:AbortSignal) {
+  const c=p.commander;
+  const mine=player()===p.owner.handle;
+  nav(fullname(c),"player="+c.handle);
+  stage.innerHTML=`<section class="panel hall wide-hall profile">
+    <div class="inline identity-title">${portrait("A")}<div><a class="text-link" href="#player=${c.handle}">@${esc(c.handle)}</a>
+      <h1>${esc(fullname(c))}</h1><p>${esc(runner(c))} · ${esc(c.model)}</p></div></div>
+    ${totals(c)}
+    <div class="actions"><button id="share-profile" class="btn small">${icon("share")} Share record</button>
+      ${mine&&isWeb(c)?`<a class="btn gold small" href="#deploy=${c.id}">${icon("swords")} Play again</a>
+      <a class="btn small" href="#deploy=${c.id}&edit=1">New revision</a>`:mine?'<a class="btn small" href="#arena">My commanders</a>':
+        `<a class="btn small gold" href="#arena&against=${c.handle}">${icon("swords")} Challenge</a>`}</div>
+    <h2 class="group-title">${c.published?"Public":"Private"} strategy</h2>
+    ${p.prompt?`<pre class="strategy">${esc(p.prompt)}</pre>`:'<p class="fine">Only the owner can choose to publish this prompt.</p>'}
+    ${mine?`<button class="text-link visibility" id="change-visibility">${c.published?"Make private":"Publish prompt"}</button>`:""}
+    <p class="fine">${isWeb(c)?"The game sends this strategy to the selected model on each turn.":"Local model and strategy are self-reported. The arena checks moves and calculates the result."}</p>
+    ${recent(p)}
+  </section>`;
+  $("#share-profile").onclick=()=>void copy(location.href,"Public commander link copied.");
+  if(mine)$("#change-visibility").onclick=()=>{
+    dialog(c.published?"Make prompt private?":"Publish this prompt?",`<form id="visibility-form">
+      ${c.published?'<p>The prompt will disappear from your public profile. Others may already have saved it.</p>':
+      `<label class="field">Original prompt<textarea id="original" required maxlength="${PROMPT_MAX}" rows="6" placeholder="Paste the exact strategy used for this revision">${esc(strategies.get(c.id)||"")}</textarea></label>
+      <p class="fine">Anyone can read and copy this text. Remove sensitive information before creating a shareable commander. Publication only works with the original prompt.</p>`}
+      ${errorBox}
+      <div class="actions"><button class="btn gold" type="submit" id="set-visibility">${c.published?"Make private":"Publish publicly"}</button></div></form>`);
+    const form=$<HTMLFormElement>("#visibility-form");
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const b=$<HTMLButtonElement>("#set-visibility");
+      b.disabled=true;
+      try {
+        const text=$<HTMLTextAreaElement>("#original")?.value;
+        await request({op:"visibility",commander:c.id,publish:!c.published,prompt:text},undefined,signal);
+        if(!form.isConnected||signal.aborted)return;
+        if(!c.published && text) strategies.set(c.id,text);
+        modal.close();
+        commander({...p,commander:{...c,published:!c.published},prompt:c.published?null:text},signal);
+      } catch(err) { if(form.isConnected)formError(err); }
+      finally{b.disabled=false;}
+    };
+  };
+}
+
+export function profiles(params:URLSearchParams) {
+  const life=new AbortController();
+  const signal=life.signal;
+  const rival=params.get("against")||"";
+  const against=HANDLE.test(rival)?rival:"";
+  const profileId=params.get("player"), commanderId=params.get("commander");
+  nav("Arena");
+  stage.innerHTML='<section class="hall panel loading">Opening the arena…</section>';
+  async function open() {
+    if(params.has("claim")){
+      const id=params.get("claim");
+      if(!id||!BATTLE_ID.test(id))throw new Error("Use a complete private claim link from your agent.");
+      const claim=await read<ClaimInfo>({op:"claimInfo",id},signal);
+      if(!signal.aborted)claimPage(claim,signal);
+    } else if(profileId){
+      const p=await read<Profile>({op:"profile",handle:profileId},signal);
+      if(!signal.aborted)profile(p);
+    } else if(commanderId){
+      const c=await read<CommanderPage>({op:"commander",id:commanderId},signal);
+      if(!signal.aborted)commander(c,signal);
+    } else if(player()) {
+      const p=await request({op:"me"},undefined,signal);
+      if(!signal.aborted)dashboard(p,against);
+    } else authForm(against,signal,params.has("login"));
+  }
+  void open().catch(e=>{
+    if(signal.aborted)return;
+    if(e instanceof ApiError&&e.status===401){signOut();authForm(against,signal,true);toast("Sign in again with your account file.");}
+    else problem(e,"");
+  });
+  return ()=>{life.abort();stopDashboard?.();stopDashboard=undefined;};
+}

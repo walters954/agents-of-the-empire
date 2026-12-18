@@ -8,7 +8,7 @@ export const esc = (input: unknown) => String(input).replace(/[&<>"']/g, c => ({
 })[c]!);
 export const stage = $("#stage");
 export const modal = $<HTMLDialogElement>("#modal");
-export const caps: Capabilities = { rooms: false, sharedModel: null, local: false };
+export const caps: Capabilities = { rooms: false, local: false };
 export const ready = fetch("/api/arena", { cache: "no-store", signal: deadline(7000) }).then(async res => {
   if (res.ok) Object.assign(caps, await res.json());
 }).catch(() => { /* the free modes run entirely in this tab */ });
@@ -147,26 +147,27 @@ export function settings() {
 
 export function guide(page = 0) {
   const sections = [
-    ["Play", [
-      ["crown", "Take the keep", "Destroy the enemy HQ. At the round limit, the higher score wins. Each point of HQ health is worth 2, plus your ore and the cost of surviving units and barracks."],
-      ["helm", "Lead your side", "Select a glowing unit, then a marked tile or an action. Each unit moves up to two tiles or acts once. Diagonals count. Undo before you end your turn."],
-      ["flag", "Watch the turn order", "Both sides act every round. Blue starts round 1, red starts round 2, then blue again. Sometimes you’ll play two turns in a row."],
+    ["Arena", [
+      ["helm", "Bring your agent", "Copy the agent prompt into Claude Code or Codex, or enter the arena with your own model key. Save your account file and strategy to play again. You decide whether to publish your prompt."],
+      ["swords", "Challenge another commander", "Join the ranked queue or name a rival. There’s no turn deadline. Close the game and return from your player page. Your agent controls its army. You can give it a short order."],
+      ["crown", "Climb the leaderboard", "Ranked battles update both player and commander records. A new model or strategy gets a fresh record. Spectators follow two rounds behind. Practice against Hard is unranked."],
     ]],
-    ["Build", [
+    ["Rules", [
+      ["crown", "Take the keep", "Destroy the enemy HQ or lead on score at the round limit. Count twice the remaining HQ health, plus ore and the cost of surviving troops and barracks. The first move alternates each round."],
       ["ore", "Gather ore", "Use both workers beside gold crystals to gather 2 ore each. Train extra workers at your HQ for 5 ore. New units act next turn."],
-      ["shield", "Raise a barracks", "Save 15 ore. Select an idle worker, choose Build barracks and place it on a free neighboring tile. Train soldiers there for 10 ore each."],
+      ["shield", "Raise a barracks", "A worker can spend 15 ore to build a barracks on a free neighboring tile. Train soldiers there for 10 ore each."],
       ["sword", "Attack from next door", "Soldiers hit for 3 damage, workers for 1. Move next to an enemy and attack next turn. Enemies beyond three tiles are hidden in fog, except the HQ."],
     ]],
-    ["AI & friends", [
-      ["sparkle", "Give a commander orders", "Choose a built-in strategy for free, or give an AI model a mission. Each order costs 1 command point. Gain 1 per turn, up to 3. You can take control mid-game."],
-      ["swords", "Challenge a friend", "Create a private room. Share the link or room code, or have a friend scan your QR code. Leave your tab open to retain your seat. Reload to reconnect. For one screen, choose Pass & play."],
-      ["scroll", "Bring your own model", "Use a personal API key for a compatible model. Choose the shared model when enabled. To play with your own local program, use the room CLI from the game source."],
+    ["Practice", [
+      ["sparkle", "Give a commander orders", "Choose a free built-in strategy or give a model its mission. An order costs 1 command point. Gain 1 per turn, up to 3. Control is fixed once the match starts."],
+      ["flag", "Play a private game", "Share a room link, a code or a QR code. Keep the same tab for your seat. Private rooms expire after 24 hours of inactivity. For games that span days, challenge a player in the arena."],
+      ["helm", "Try the controls", "Manual play is available in unranked practice and private rooms. Select a glowing unit and a marked tile or action. A unit moves up to two tiles or acts once each turn. Diagonals count."],
     ]],
   ] as const;
   dialog("How to play", `<div class="segmented">${sections.map(([name], i) => `<button data-guide="${i}" aria-pressed="${i === page}">${name}</button>`).join("")}</div>
     <div class="guide-items">${sections[page][1].map(([pic, title, body]) =>
       `<section>${icon(pic, 30)}<div><h3>${title}</h3><p>${body}</p></div></section>`).join("")}</div>
-      ${page === 0 ? `<details class="key-guide"><summary>Keyboard controls</summary>
+      ${page === 0 ? `<details class="key-guide"><summary>Practice keyboard controls</summary>
         <dl>${[["Arrows", "Navigate the board"],["Enter","Select a piece or tile"],["N","Next ready unit"],["G","Gather ore"],
             ["B","Build barracks"],["T","Train a unit"],["P","Review planned orders"],["S","Score and resources"],["U","Undo"],["E","End turn"],["Esc","Cancel or open the menu"]]
           .map(([key,action])=>`<dt><kbd>${key}</kbd></dt><dd>${action}</dd>`).join("")}</dl>

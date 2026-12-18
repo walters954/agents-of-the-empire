@@ -30,7 +30,6 @@ export class ApiError extends Error {
 
 export interface Capabilities {
   rooms: boolean;
-  sharedModel: string | null;
   local: boolean;
 }
 

@@ -7,15 +7,19 @@ import { join, normalize, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { compile, files, folders } from "./build.mjs";
+import { createLeague } from "../src/server/league.ts";
 import { createApi } from "../src/server/api.ts";
 import { LocalStore } from "../src/server/store.ts";
+import { LocalFiles } from "../src/server/local-files.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const host = process.env.HOST || "127.0.0.1";
 const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
-const api = createApi(new LocalStore(), loopback);
+const store = new LocalStore();
+const api = createApi(store, loopback);
+const league = createLeague(new LocalFiles(join(root, ".arena-local")));
 const port = Number(process.env.PORT ?? 5173);
-const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".jpg": "image/jpeg", ".txt": "text/plain; charset=utf-8" };
+const types = { ".md": "text/plain; charset=utf-8", ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".jpg": "image/jpeg", ".txt": "text/plain; charset=utf-8" };
 const replaysDir = join(root, "replays");
 const liveDir = join(replaysDir, "live");
 
@@ -82,12 +86,12 @@ createServer(async (req, res) => {
     if (loopback && !["127.0.0.1", "localhost", "[::1]", "agents-of-the-empire.localhost", "prompt-commanders.localhost"].includes(url.hostname)) {
       return res.writeHead(403).end("Unknown host");
     }
-    if (url.pathname === "/api/arena") {
+    if (url.pathname === "/api/arena" || url.pathname === "/api/league") {
       const request = new Request(url, {
         method: req.method, headers: req.headers,
         ...(!["GET", "HEAD"].includes(req.method) && { body: Readable.toWeb(req), duplex: "half" }),
       });
-      const response = await api(request, req.socket.remoteAddress);
+      const response = await (url.pathname === "/api/league" ? league : api)(request, req.socket.remoteAddress);
       res.writeHead(response.status, Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()));
       return;
     }
