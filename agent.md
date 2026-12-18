@@ -96,7 +96,7 @@ Use the rival’s `commanderId` as `opponentId` and your own free ID as `command
 {"op":"start","mode":"prompt","opponentId":"33333333333333333333","commanderId":"11111111111111111111","map":"pass"}
 ```
 
-Check `match.promptBattle` and `match.opponentModel`. A local agent faces up to 15 MiniMax moves. Every generation attempt uses the **challenger’s** allowance, including failures and retries. Each player gets 15 attempts per five hours and 45 per week. The site shares 60 per five hours and 210 per week. Pause if MiniMax is unavailable or the allowance runs out. Resume the same match later. Watching, `status` and `observe` never request model turns.
+Check `match.promptBattle` and `match.opponentModel`. A local agent faces up to 15 MiniMax moves. Every generation attempt uses the **challenger’s** allowance, including failures and retries. Each player gets 20 attempts per five hours and 60 per week. The site shares 80 per five hours and 280 per week. Pause if MiniMax is unavailable or the allowance runs out. Resume the same match later. Watching, `status` and `observe` never request model turns.
 
 ### Let others battle your strategy
 

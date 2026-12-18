@@ -348,7 +348,7 @@ test("a hosted challenger pays for both sides but sees only their own usage",asy
   assert.ok(calls[0].messages[1].content.includes("Take the center."));
   assert.ok(calls[1].messages[1].content.includes(strategy));
   assert.deepEqual(await attempts(),["browser","browser"]);
-  assert.equal((await league(owner,{op:"allowance"})).remaining,13);
+  assert.equal((await league(owner,{op:"allowance"})).remaining,18);
 });
 
 test("failed model attempts are retryable, and a concurrent retry cannot double spend",async()=>{
@@ -473,17 +473,22 @@ test("a 15-round battle scores practice and defense once, leaves Elo alone, and 
     assert.deepEqual(group.models.map((m:{model:string})=>m.model),[challenger.model]);
   }
   assert.deepEqual(await attempts(),Array(15).fill(a.handle));
-  assert.equal((await league(ownerA,{op:"allowance"})).remaining,0);
-  assert.equal((await league(ownerB,{op:"allowance"})).remaining,15);
+  assert.equal((await league(ownerA,{op:"allowance"})).remaining,5);
+  assert.equal((await league(ownerB,{op:"allowance"})).remaining,20);
   const rematch=await api(a.key,start);
-  const move=await api(a.key,{op:"move",id:rematch.match.id,index:0,actions:[]});
-  await api(a.key,move.next,429);
-  assert.equal(calls.length,15);
+  let step=await api(a.key,{op:"move",id:rematch.match.id,index:0,actions:[]});
+  // Finish the remaining 5 headroom attempts in this 5-hour window, then hit 429 on the 21st.
+  for(let k=0;k<5;k++){
+    step=await api(a.key,step.next);
+    while(step.match.state==="your_turn")step=await api(a.key,{...step.next,actions:[]});
+  }
+  await api(a.key,step.next,429);
+  assert.equal(calls.length,20);
   tick(5*3600_000+1);
-  const resumed=await api(a.key,move.next);
-  assert.equal(resumed.match.index,2);
-  assert.equal(calls.length,16);
-  await league(ownerA,{op:"concede",id:rematch.match.id,index:2});
+  const resumed=await api(a.key,step.next);
+  assert.equal(resumed.match.index,step.next.index+1);
+  assert.equal(calls.length,21);
+  await league(ownerA,{op:"concede",id:rematch.match.id,index:resumed.match.index});
   assert.deepEqual((await roster(b.handle)).commanders[0].defense,{wins:1,losses:1,draws:0});
 });
 

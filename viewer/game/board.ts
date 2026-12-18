@@ -68,10 +68,11 @@ interface Motion {
 }
 
 export class Board {
-  private canvas = $<HTMLCanvasElement>("#field");
-  private g = this.canvas.getContext("2d")!;
+  private canvas: HTMLCanvasElement;
+  private g: CanvasRenderingContext2D;
   private cells: HTMLButtonElement[] = [];
   private field: Field;
+  private silent: boolean;
   private cache = document.createElement("canvas");
   private cacheKey = "";
   private current?: Frame;
@@ -84,34 +85,39 @@ export class Board {
   private vision = new Set<string>();
   private labels: string[] = [];
 
-  constructor(field: Field, select: (index: number) => void) {
+  constructor(field: Field, select?: (index: number) => void, canvas?: HTMLCanvasElement, silent = false) {
     this.field = field;
+    this.silent = silent;
+    this.canvas = canvas ?? $<HTMLCanvasElement>("#field");
+    this.g = this.canvas.getContext("2d")!;
     this.canvas.width = this.canvas.height = this.cache.width = this.cache.height = W*2;
     this.g.scale(2,2);
     this.g.imageSmoothingEnabled = false;
-    const host = $("#tiles");
-    for (let i=0;i<100;i++) {
-      const b = document.createElement("button");
-      b.tabIndex = i === this.focus ? 0 : -1;
-      b.dataset.cell = cellName(pointOf(i));
-      b.onclick = () => { this.focusOn(i); select(i); };
-      b.onpointermove = e => { if (e.pointerType === "mouse" && this.hovered !== i) this.hover(i); };
-      b.onfocus = () => { if (b.matches(":focus-visible")) this.hover(i); };
-      b.onblur = () => this.hover(-1);
-      b.onkeydown = e => {
-        const dir = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-10, ArrowDown:10}[e.key];
-        if (!dir) return;
-        e.preventDefault();
-        if ((dir === 1 && i % 10 === 9) || (dir === -1 && i % 10 === 0)) return;
-        if (this.cells[i+dir]) {
-          this.focusOn(i+dir);
-          this.cells[i+dir].focus({preventScroll:true});
-        }
-      };
-      host.append(b);
-      this.cells.push(b);
+    if (!canvas && select) {
+      const host = $("#tiles");
+      for (let i=0;i<100;i++) {
+        const b = document.createElement("button");
+        b.tabIndex = i === this.focus ? 0 : -1;
+        b.dataset.cell = cellName(pointOf(i));
+        b.onclick = () => { this.focusOn(i); select(i); };
+        b.onpointermove = e => { if (e.pointerType === "mouse" && this.hovered !== i) this.hover(i); };
+        b.onfocus = () => { if (b.matches(":focus-visible")) this.hover(i); };
+        b.onblur = () => this.hover(-1);
+        b.onkeydown = e => {
+          const dir = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-10, ArrowDown:10}[e.key];
+          if (!dir) return;
+          e.preventDefault();
+          if ((dir === 1 && i % 10 === 9) || (dir === -1 && i % 10 === 0)) return;
+          if (this.cells[i+dir]) {
+            this.focusOn(i+dir);
+            this.cells[i+dir].focus({preventScroll:true});
+          }
+        };
+        host.append(b);
+        this.cells.push(b);
+      }
+      host.onpointerleave = () => this.hover(-1);
     }
-    host.onpointerleave = () => this.hover(-1);
     this.timer = window.setInterval(() => {
       if (!this.motion && !document.hidden && prefs.motion) this.paint(performance.now());
     }, 240);
@@ -216,12 +222,14 @@ export class Board {
       const ore = e.text.match(/^(\w+) gathered (\d+) ore/);
       if (ore) gathered.set(ore[1],Number(ore[2]));
     }
-    if (slain.size) sfx.death();
-    else if (attacks.size) sfx.hit();
-    else if (added.some(e => e.text.includes("built"))) sfx.build();
-    else if (added.some(e => e.text.includes("trained"))) sfx.train();
-    else if (gathered.size) sfx.gather();
-    else if (added.some(e => e.text.includes("moved"))) sfx.move();
+    if (!this.silent) {
+      if (slain.size) sfx.death();
+      else if (attacks.size) sfx.hit();
+      else if (added.some(e => e.text.includes("built"))) sfx.build();
+      else if (added.some(e => e.text.includes("trained"))) sfx.train();
+      else if (gathered.size) sfx.gather();
+      else if (added.some(e => e.text.includes("moved"))) sfx.move();
+    }
     cancelAnimationFrame(this.raf);
     this.motion = undefined;
     if (!prefs.motion) return;

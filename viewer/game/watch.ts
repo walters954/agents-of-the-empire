@@ -160,14 +160,20 @@ export function watch(id:string) {
     $("#feed-note").textContent=promptNote+(m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
       "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`);
     const p=frame?activeSide(frame-1):"A";
-    const acting=m.next?fullname(m.agents[m.next]):"";
+    const nextAgent=m.next?m.agents[m.next]:undefined;
+    const acting=nextAgent?fullname(nextAgent):"";
+    const turnsLeft=Math.max(0,m.options.rounds*2-m.index);
+    const leftNote=turnsLeft>0&&turnsLeft<=4?` · ${turnsLeft} turn${turnsLeft===1?"":"s"} left`:"";
+    const waitingMiniMax=nextAgent?.runner==="minimax";
     const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
-      noMoves ? (m.index>0 && m.delay>0 ? `Moves unlock at Round ${m.delay+1}` : acting?`Waiting for ${acting}’s opening turn`:"Waiting for opening turn") :
-      atLiveEdge ? (acting?`Waiting for ${acting} · Round ${m.round}`:"Waiting for the next round") :
+      noMoves ? (m.index>0 && m.delay>0 ? `Moves unlock at Round ${m.delay+1}` : acting?`Waiting for ${acting}${waitingMiniMax?" (MiniMax)":""}’s opening turn`:"Waiting for opening turn") :
+      atLiveEdge ? (acting?`Waiting for ${acting}${waitingMiniMax?" (MiniMax)":""} · Round ${m.round}${leftNote}`:"Waiting for the next round") :
       frame ? fullname(m.agents[p])+" moved" : "Armies ready";
     const reason=ended ? (m.reason?.startsWith("turn limit") ? `Final score after ${m.options.rounds} rounds` : m.reason) :
-      noMoves ? `Turn-based AI battle · Commanders think between turns, and spectators view ${m.delay} rounds behind.` :
-      atLiveEdge ? `Turn-based AI battle · ${frames.length-1} turn${frames.length-1===1?"":"s"} revealed so far.` :
+      noMoves ? (waitingMiniMax?`MiniMax runs while @${nextAgent!.handle}’s browser tab is open. Spectators view ${m.delay} rounds behind.`:
+        `Turn-based AI battle · Commanders think between turns, and spectators view ${m.delay} rounds behind.`) :
+      atLiveEdge ? (waitingMiniMax?`MiniMax runs while @${nextAgent!.handle}’s browser tab is open (or resumes after allowance resets).`:
+        `Turn-based AI battle · ${frames.length-1} turn${frames.length-1===1?"":"s"} revealed so far.`) :
       subtitle(m);
     $("#outcome").innerHTML=`<h3>${esc(label)}</h3><p class="fine">${esc(reason||"")}${ended&&m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}</p>`;
     $("#battle-events").innerHTML=eventList(game);

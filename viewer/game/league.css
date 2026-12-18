@@ -13,6 +13,35 @@
 .main-menu .menu-btn span { white-space:nowrap; }
 .paste-hint { margin-top: 7px; font-size: 14px; font-weight: 690; text-shadow: 1px 1px 2px #050919,0 0 5px #050919,0 0 12px #040616; color: white; }
 .hub-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 20px; width: clamp(748px,68vw,1020px); max-width: 100%; }
+.live-stage { display: grid; gap: 18px; width: clamp(748px,68vw,1020px); max-width: 100%; animation: rise .42s .05s both; }
+.live-stage[hidden] { display: none; }
+.live-stage.multi { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.stage-card { padding: 16px 19px; min-width: 0; background: linear-gradient(145deg,#202d58fa,#121932f7 79%); box-shadow: 0 0 0 3px #0d1028,0 5px 0 3px #0d1028,inset 0 0 0 3px #111832,inset 0 0 0 4px #394261, 0 16px 38px #070a2073; }
+.stage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #465172; flex-wrap: wrap; }
+.stage-body { display: grid; gap: 18px; align-items: center; }
+.live-stage.single .stage-body { grid-template-columns: minmax(220px, 310px) minmax(0, 1fr); }
+.stage-map { display: block; width: 100%; max-width: 340px; margin: 0 auto; padding: 6px; }
+.stage-map .map-wrap { aspect-ratio: 1; }
+.stage-canvas { display: block; width: 100%; height: 100%; }
+.stage-meta { display: grid; gap: 10px; min-width: 0; align-content: start; }
+.stage-field { margin: 0; }
+.stage-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.stage-side { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 6px; background: #0b132c; border: 1px solid #354467; min-width: 0; }
+.stage-side .portrait { width: 40px; height: 40px; flex: none; }
+.stage-side>div { display: grid; min-width: 0; }
+.stage-side strong,.stage-side small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stage-side strong { font: 400 22px/1.05 var(--face); color: var(--paper); }
+.stage-side small { font-size: 12px; color: #b5c6e7; }
+.stage-side .points { color: var(--team); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.stage-status { margin: 0; padding: 8px 11px; border-radius: 5px; background: #0b132c; border: 1px solid #41537c; color: #ffe2a4; font-size: 14px; font-weight: 650; }
+.stage-events { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 13px; color: #d7e5ff; }
+.stage-events li { display: flex; gap: 8px; align-items: baseline; overflow: hidden; text-overflow: ellipsis; }
+.stage-events li b { color: var(--team); flex: none; }
+@media (max-width: 720px) {
+  .live-stage.single .stage-body { grid-template-columns: minmax(0, 1fr); }
+  .stage-sides { grid-template-columns: minmax(0, 1fr); }
+  .stage-card { padding: 14px; }
+}
 .hub-pane.panel { padding: clamp(14px,2svh,21px) 19px 13px; min-width: 0; background: linear-gradient(145deg,#202d58fa,#121932f7 79%); box-shadow: 0 0 0 3px #0d1028,0 5px 0 3px #0d1028,inset 0 0 0 3px #111832,inset 0 0 0 4px #394261, 0 16px 38px #070a2073; animation: rise .42s .08s both; }
 .hub-heading,.hub-heading h2,.link-more,.hub-links,.hub-links a,.rank-tabs { display: flex; align-items:center; }
 .hub-heading { justify-content: space-between; gap: 6px; padding: 0 0 10px; border-bottom: 1px solid #465172; }

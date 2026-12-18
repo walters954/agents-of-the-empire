@@ -68,19 +68,19 @@ test("a plan key has two quota safeguards and never falls back to a regular acco
   const store=new LocalStore();
   const time=Date.now(), period=5*3600000+1;
   assert.equal((await allowance(store,undefined,"a",time)).enabled,false);
-  for(let i=0;i<14;i++)await reserve(store,host,"a",time);
+  for(let i=0;i<19;i++)await reserve(store,host,"a",time);
   const race=await Promise.allSettled([reserve(store,host,"a",time),reserve(store,host,"a",time)]);
   assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
   const a=await allowance(store,host,"a",time);
   assert.equal(a.remaining,0);
   assert.equal(a.reset,time+period-1);
-  for(const handle of ["b","c","d"])for(let i=0;i<15;i++)await reserve(store,host,handle,time);
+  for(const handle of ["b","c","d"])for(let i=0;i<20;i++)await reserve(store,host,handle,time);
   await assert.rejects(reserve(store,host,"e",time),/limit/);
-  assert.equal((await allowance(store,host,"e",time+period)).remaining,15);
+  assert.equal((await allowance(store,host,"e",time+period)).remaining,20);
   for(const t of [time+period,time+2*period])for(const h of ["a","b","c","d"])
-    for(let i=0;i<15;i++)await reserve(store,host,h,t);
+    for(let i=0;i<20;i++)await reserve(store,host,h,t);
   await assert.rejects(reserve(store,host,"a",time+3*period),/limit/);
-  for(const h of ["e","f"])for(let i=0;i<15;i++)await reserve(store,host,h,time+3*period);
+  for(const h of ["e","f"])for(let i=0;i<20;i++)await reserve(store,host,h,time+3*period);
   await assert.rejects(reserve(store,host,"g",time+3*period),/limit/);
   await reserve(store,host,"a",time+7*86400000);
 });

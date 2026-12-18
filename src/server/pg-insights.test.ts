@@ -35,10 +35,10 @@ test("Postgres preserves private surveys, bounded traffic and shared model budge
   }));
   const attempts = (handle:string, count:number, hours=0): Attempt[] =>
     Array.from({length:count}, () => ({at:now-hours*hour, handle}));
-  // 56 attempts in five hours, 205 in a week, plus an expired row.
-  const seed = [...attempts("alice",14), ...attempts("bob",15), ...attempts("clara",15), ...attempts("dan",12),
-    ...[6,12].flatMap(h => ["alice","echo","fred","gale"].flatMap(name => attempts(name,15,h))),
-    ...attempts("echo",15,18), ...attempts("fred",14,18), ...attempts("expired",1,192)];
+  // 76 attempts in five hours, 275 in a week, plus an expired row.
+  const seed = [...attempts("alice",19), ...attempts("bob",20), ...attempts("clara",20), ...attempts("dan",17),
+    ...[6,12].flatMap(h => ["alice","echo","fred","gale"].flatMap(name => attempts(name,20,h))),
+    ...attempts("echo",20,18), ...attempts("fred",19,18), ...attempts("expired",1,192)];
   await legacy.save(trafficPath, old);
   await legacy.save(surveyPath, reports);
   await legacy.save(allowancePath, seed);
@@ -65,7 +65,7 @@ test("Postgres preserves private surveys, bounded traffic and shared model budge
     await migrate();
     assert.deepEqual(await read(now), {now, ...old, survey:surveySummary(reports)});
     assert.deepEqual(await store().insights.readReports(), reports);
-    assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount, 205);
+    assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount, 275);
     await assert.rejects(migrate(), /empty tables/);
   });
 
@@ -112,7 +112,7 @@ test("Postgres preserves private surveys, bounded traffic and shared model budge
         throw new Error("preflight unavailable");
       }};
       await assert.rejects(reserve(local,host,"alice",now), /preflight unavailable/);
-      assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount,205);
+      assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount,275);
     } finally { await one.end(); }
   });
 
@@ -132,7 +132,7 @@ test("Postgres preserves private surveys, bounded traffic and shared model budge
     assert.equal((await allowance(store(),host,"alice",later)).reset,now+attemptLifetime-12*hour);
     assert.equal(await race(later,"alice"),0);
     assert.equal(await race(later),1);
-    assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount,210);
+    assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount,280);
     assert.equal((await allowance(store(),host,"new",later)).reset,now+attemptLifetime-18*hour);
     await reserve(store(),host,"new",now+attemptLifetime);
     assert.equal((await pool.query("SELECT 1 FROM empire.minimax_attempts")).rowCount,2);

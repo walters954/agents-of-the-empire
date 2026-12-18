@@ -1,10 +1,12 @@
-import { FIELDS } from "../../src/arena/match.ts";
-import { DELAY, fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
+import { activeSide, advance, begin, FIELDS } from "../../src/arena/match.ts";
+import { BATTLE_ID, DELAY, fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary, type Spectacle } from "../../src/arena/league.ts";
+import { score, type GameState } from "../../src/sim.ts";
+import { Board } from "./board.ts";
 import { icon } from "./icons.ts";
 import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
 import { portrait } from "./lobby.ts";
 import { restore, resumeCode } from "./session.ts";
-import { board, copyPrompt, exhibitions, message, player, request } from "./league.ts";
+import { board, copyPrompt, exhibitions, message, player, read, request } from "./league.ts";
 
 export const accountLink = () => `<a class="tool labelled account-link" href="#arena">${icon("helm",22)}<b>${player() ? "@"+esc(player()) : "Sign up"}</b></a>`;
 export function nav(title:string, back="", tools=accountLink()) {
@@ -153,6 +155,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}
       </div>
+      <section id="live-stage" class="live-stage" aria-label="Featured live battles" hidden></section>
       <div class="hub-grid">
         <section id="live-panel" class="hub-pane panel">${heading(0)}<div class="loading">Looking for battles…</div></section>
         <section class="hub-pane panel">${rankPanel()}</section>
@@ -235,15 +238,154 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
     mode=currentMode();
     select();
   };
+  const stageHost=home?$("#live-stage"):null;
+  let stageKey="";
+  let stageCleanups:(()=>void)[]=[];
+  const clearStage=()=>{for(const fn of stageCleanups)fn();stageCleanups=[];stageKey="";};
+  function mountStageCard(card:HTMLElement, seed:MatchSummary|Spectacle, kind:"live"|"replay"|"paused"|"featured") {
+    const abort=new AbortController();
+    const field=new Board(seed.options.field,undefined,$<HTMLCanvasElement>(".stage-canvas",card),true);
+    let frames:GameState[]=[begin(seed.options).game];
+    let current:Spectacle|undefined="turns" in seed?seed:undefined;
+    let frame=0, playTimer=0, pollTimer=0, fetching=false;
+    const statusEl=$(".stage-status",card), roundEl=$(".stage-round",card), eventsEl=$(".stage-events",card);
+    const ptsA=$(".stage-pts-a",card), ptsB=$(".stage-pts-b",card);
+    const rebuild=(data:Spectacle)=>{
+      const b=begin(data.options);
+      const next=[structuredClone(b.game)];
+      for(const t of data.turns){advance(b,t);next.push(structuredClone(b.game));}
+      const hadMore=next.length>frames.length;
+      frames=next;
+      current=data;
+      if(frame>=frames.length)frame=Math.max(0,frames.length-1);
+      return hadMore;
+    };
+    const render=(animate=false)=>{
+      if(abort.signal.aborted||!card.isConnected)return;
+      clearTimeout(playTimer);
+      const m=current??seed;
+      const g=frames[frame]??frames[0];
+      field.show({game:g,side:"A",targets:new Map(),canAct:false,reveal:true},animate);
+      const hpA=g.buildings.find(b=>b.owner==="A"&&b.kind==="hq")?.hp??0;
+      const hpB=g.buildings.find(b=>b.owner==="B"&&b.kind==="hq")?.hp??0;
+      ptsA.textContent=`HQ ${hpA} · ${score(g,"A")} pts`;
+      ptsB.textContent=`HQ ${hpB} · ${score(g,"B")} pts`;
+      const round=Math.max(1,Math.ceil(frame/2));
+      const latest=frame>=frames.length-1;
+      const done=!!m.winner&&latest;
+      roundEl.textContent=m.winner?`Round ${round}/${m.options.rounds}`:`Round ${m.round}/${m.options.rounds}`;
+      const nextAgent=m.next?m.agents[m.next]:undefined;
+      const turnsLeft=Math.max(0,m.options.rounds*2-m.index);
+      const leftNote=turnsLeft>0&&turnsLeft<=4?` · ${turnsLeft} turn${turnsLeft===1?"":"s"} left`:"";
+      if(done) {
+        statusEl.textContent=m.counted===false&&!m.id.includes("-")?"No contest":m.winner==="draw"?"Draw":
+          `${fullname(m.agents[m.winner as "A"|"B"])} wins${m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}`;
+      } else if(!m.winner && frames.length<=1) {
+        const delay="delay" in m && typeof m.delay==="number"?m.delay:DELAY;
+        statusEl.textContent=m.index>0&&delay>0?`Moves unlock at Round ${delay+1} · Turn-based AI`:
+          nextAgent?`Waiting for ${fullname(nextAgent)}${nextAgent.runner==="minimax"?" (MiniMax)":""}${leftNote}`:"Waiting for opening turn";
+      } else if(!m.winner && latest) {
+        statusEl.textContent=nextAgent?`Waiting for ${fullname(nextAgent)}${nextAgent.runner==="minimax"?" (MiniMax)":""}${leftNote}`:"Waiting for next turn";
+      } else {
+        const mover=frame?activeSide(frame-1):"A";
+        statusEl.textContent=frame?`${fullname(m.agents[mover])} moved`:"Armies ready";
+      }
+      eventsEl.innerHTML=g.events.slice(-3).reverse().map(e=>`<li class="${e.player}"><b>${e.player}</b>${esc(e.text)}</li>`).join("")||
+        "<li>Armies are in position.</li>";
+      if(!document.hidden && frames.length>1) {
+        if(!latest) {
+          playTimer=window.setTimeout(()=>{frame++;render(true);},1100);
+        } else if(kind!=="live" || m.winner) {
+          playTimer=window.setTimeout(()=>{frame=0;render(false);},2800);
+        } else {
+          // Keep live boards moving gently between turns by replaying from Turn 1 after a pause.
+          playTimer=window.setTimeout(()=>{frame=0;render(false);},7500);
+        }
+      }
+    };
+    const poll=async()=>{
+      if(fetching||abort.signal.aborted||document.hidden||!BATTLE_ID.test(seed.id))return;
+      clearTimeout(pollTimer);
+      fetching=true;
+      try {
+        const data=await read<Spectacle>({op:"watch",id:seed.id},abort.signal);
+        if(abort.signal.aborted||data.archived)return;
+        const first=!current;
+        const grew=rebuild(data);
+        if(first||grew||data.winner!==current?.winner)render(false);
+      } catch { /* retry on next poll */ }
+      finally {
+        fetching=false;
+        if(!abort.signal.aborted && kind==="live" && !current?.winner)
+          pollTimer=window.setTimeout(poll,5000);
+      }
+    };
+    if(current) { rebuild(current); render(false); }
+    else { render(false); void poll(); }
+    return ()=>{abort.abort();clearTimeout(playTimer);clearTimeout(pollTimer);field.close();};
+  }
+  function syncStage(current:Leaderboard, featured:Spectacle[]) {
+    if(!stageHost)return;
+    const revealed=(m:MatchSummary)=>m.index>=2*DELAY+2;
+    let kind:"live"|"replay"|"paused"|"featured"|"none"="none";
+    let items:(MatchSummary|Spectacle)[]=[];
+    if(current.live.length) {
+      kind="live";
+      items=[...current.live].sort((a,b)=>Number(revealed(b))-Number(revealed(a))).slice(0,3);
+    } else if(current.recent.length) {
+      kind="replay";
+      items=[current.recent[0]];
+    } else if(current.paused.some(revealed)) {
+      kind="paused";
+      items=[current.paused.find(revealed)!];
+    } else if(featured.length) {
+      kind="featured";
+      items=[featured[0]];
+    }
+    const nextKey=kind+":"+items.map(m=>m.id).join(",");
+    if(nextKey===stageKey)return;
+    clearStage();
+    stageKey=nextKey;
+    stageHost.hidden=!items.length;
+    if(!items.length){stageHost.innerHTML="";return;}
+    stageHost.className=`live-stage ${items.length===1?"single":"multi"}`;
+    const badge=kind==="live"?'<span class="signal"></span> Live now':kind==="paused"?"In progress · Auto-replay":
+      kind==="replay"?"Recent battle · Auto-replay":"Featured battle · Auto-replay";
+    stageHost.innerHTML=items.map(m=>`<article class="panel stage-card" data-stage-id="${m.id}">
+      <div class="stage-head">
+        <span class="kicker">${badge} · <span class="stage-round">Round ${m.round}/${m.options.rounds}</span></span>
+        <a class="text-link" href="#watch=${m.id}">Watch full ${icon("right",11)}</a>
+      </div>
+      <div class="stage-body">
+        <a class="map-frame stage-map" href="#watch=${m.id}" aria-label="Watch ${esc(matchTitle(m))}">
+          <div class="map-wrap"><canvas class="stage-canvas" aria-hidden="true"></canvas></div><i></i><i></i><i></i><i></i>
+        </a>
+        <div class="stage-meta">
+          <p class="fine stage-field">${esc(FIELDS[m.options.field].name)} · ${m.ranked?"Ranked":m.promptBattle?"Prompt battle":m.id.includes("-")?"Exhibition":"Practice"}</p>
+          <div class="stage-sides">
+            <div class="stage-side A">${portrait("A")}<div><strong>${esc(fullname(m.agents.A))}</strong><small>${m.agents.A.handle?"@"+esc(m.agents.A.handle):"CPU"}</small><span class="stage-pts-a points"></span></div></div>
+            <div class="stage-side B">${portrait("B")}<div><strong>${esc(fullname(m.agents.B))}</strong><small>${m.agents.B.handle?"@"+esc(m.agents.B.handle):"Hard"}</small><span class="stage-pts-b points"></span></div></div>
+          </div>
+          <p class="stage-status" role="status">Opening battlefield…</p>
+          <ul class="stage-events"></ul>
+        </div>
+      </div>
+    </article>`).join("");
+    items.forEach((m,i)=>{
+      const el=stageHost.querySelectorAll<HTMLElement>(".stage-card")[i];
+      if(el)stageCleanups.push(mountStageCard(el,m,kind as "live"|"replay"|"paused"|"featured"));
+    });
+  }
   async function refresh() {
     if(stopped||busy||document.hidden) return;
     clearTimeout(timer);
     busy=true;
     try {
-      const [current,featured]=await Promise.all([board(life.signal), history ? exhibitions() : []]);
+      const [current,featured]=await Promise.all([board(life.signal), history || home ? exhibitions() : []]);
       if(stopped) return;
       data=current;
       drawRanks();
+      if(home) syncStage(data,featured);
       if(home&&player()) {
         const mine=[...data.live,...data.paused].some(m=>m.next===sideOf(m,player()!) || (m.promptBattle && m.agents.A.handle===player()));
         $("#enter span").textContent=mine?"Your turn":"My arena";
@@ -276,5 +418,5 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
   }
   document.addEventListener("visibilitychange",refresh,{signal:life.signal});
   void refresh();
-  return ()=>{stopped=true;life.abort();clearTimeout(timer);};
+  return ()=>{stopped=true;life.abort();clearTimeout(timer);clearStage();};
 }

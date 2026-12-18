@@ -113,6 +113,9 @@ test("agent-first home, safe copy template and both real CLI exhibitions",async(
   const {bind}=setup();
   await bind(page);
   await page.goto("/");
+  await expect(page.locator("#live-stage")).toBeVisible();
+  await expect(page.locator("#live-stage")).toContainText("Featured battle · Auto-replay");
+  await expect(page.locator("#live-stage canvas.stage-canvas")).toHaveCount(1);
   await expect(page.locator("#live-panel")).toContainText("Start the next battle");
   await expect(page.locator("#live-panel .bout")).toHaveCount(0);
   await expect(page.locator("#standings")).toContainText("crown");
@@ -159,7 +162,7 @@ test("new browser session imports the account, resumes a private model without s
   const file=await (await capture).path();
   await page.locator("#create-commander").click();
   await expect(page.locator(".model-card")).toContainText("MiniMax M3.1 Flash");
-  await expect(page.locator("#key-notice")).toContainText("15 of 15");
+  await expect(page.locator("#key-notice")).toContainText("20 of 20");
   await expect(page.locator("#league-provider,#league-key,#league-model")).toHaveCount(0);
   await fill(page);
   await page.locator('#queue-mode [data-option="practice"]').click();
@@ -337,6 +340,9 @@ test("spectators can find live games, follow delayed moves and see separate rank
   for(let i=0;i<6;i++)await play(i);
   await bind(page);
   await page.goto("/");
+  await expect(page.locator("#live-stage")).toBeVisible();
+  await expect(page.locator("#live-stage")).toContainText("Live now");
+  await expect(page.locator("#live-stage")).toContainText(active.agents.A.name);
   await expect(page.locator("#live-panel")).toContainText("1 live");
   await page.locator("#live-panel .bout").click();
   await expect(page.locator("#playing-turn")).toHaveText("2 / 2");

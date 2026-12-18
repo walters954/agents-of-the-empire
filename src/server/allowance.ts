@@ -5,7 +5,11 @@ import type { Store } from "./store.ts";
 // The program has its own conservative ceiling in addition to MiniMax's
 // variable quota. Failed attempts count. Only the provider knows actual use.
 export const attemptLifetime=7*86400000;
-const windows=[{ms:5*3600000,site:60,player:15},{ms:attemptLifetime,site:210,player:45}];
+export const PLAYER_WINDOW_LIMIT=20;
+export const PLAYER_WEEK_LIMIT=60;
+export const SITE_WINDOW_LIMIT=80;
+export const SITE_WEEK_LIMIT=280;
+const windows=[{ms:5*3600000,site:SITE_WINDOW_LIMIT,player:PLAYER_WINDOW_LIMIT},{ms:attemptLifetime,site:SITE_WEEK_LIMIT,player:PLAYER_WEEK_LIMIT}];
 export const allowancePath="league/v1/allowance.json";
 export type Attempt={at:number;handle:string};
 export type Hosted={ key:string; promptKey?:string; checkPlan:()=>Promise<void> };

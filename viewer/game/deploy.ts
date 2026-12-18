@@ -132,7 +132,7 @@ export function deploy(params:URLSearchParams) {
               <span class="kicker">Arena model</span>
               <h2>${icon("sparkle",22)} MiniMax M3.1 Flash</h2>
               <p class="fine">MiniMax receives your strategy and your commander’s view of the map. Keep sensitive information out of your prompt.</p>
-              <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of ${SHORT_ROUNDS} turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
+              <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of 20 turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
               ${opponent?`<p class="fine">Both sides use your MiniMax allowance. Up to ${SHORT_ROUNDS*2} calls over ${SHORT_ROUNDS} rounds. Your battle pauses when calls run out.</p>${promptLimits}`:
                 '<p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>'}
             </section>
@@ -399,7 +399,7 @@ export function deploy(params:URLSearchParams) {
       return budget.reset?`Your battle is saved. MiniMax calls become available ${new Date(budget.reset).toLocaleString()}.`:
         "Your battle is saved. Return when MiniMax is available.";
     }
-    let generation=0;
+    let generation=0, transientRetries=0;
     const left=()=>{
       if(!state||signal.aborted)return;
       $("#countdown").textContent=state.game.winner?"Final":"No timer";
@@ -469,6 +469,7 @@ export function deploy(params:URLSearchParams) {
         if(next) {
           state=next;
           if(thinking) {
+            transientRetries=0;
             if(!responding)order="";
             if(single)paused=true;
             // Both seats draw from the challenger's allowance. Confirm the
@@ -482,16 +483,22 @@ export function deploy(params:URLSearchParams) {
         }
       } catch(e) {
         if(signal.aborted||current!==generation)return;
-        paused=!remote;
         const limited=e instanceof ApiError&&e.status===429;
-        fault=message(e)+(thinking&&!limited?" Check the position before resuming. This request may count toward the limit.":"");
+        const transient=thinking&&!limited&&e instanceof ApiError&&(e.status===502||e.status===503)&&transientRetries<1;
+        if(transient) {
+          transientRetries++;
+          fault="MiniMax hit a brief error. Retrying once…";
+        } else {
+          paused=!remote;
+          fault=message(e)+(thinking&&!limited?" Check the position before resuming. This request may count toward the limit.":"");
+        }
         if(thinking&&m.promptBattle&&limited)fault=await checkAllowance().catch(()=>"")||fault;
         try {
           const refreshed=await fetchState();
           if(current!==generation)return;
           state=refreshed;
-          if((!responding&&state.index!==index)||state.game.winner)order="";
-        } catch { /* paused until the user deliberately resumes */ }
+          if((!responding&&state.index!==index)||state.game.winner){order="";transientRetries=0;}
+        } catch { paused=!remote; }
       } finally {
         if(current===generation) {
           busy=false;
