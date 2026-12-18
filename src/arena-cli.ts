@@ -133,7 +133,7 @@ async function main() {
   const call = <T = Account>(d:object) => post<T>(d,key,site+"/api/league",AbortSignal.timeout(28000));
   const me = () => call({op:"me"});
   const identify = (a:Account) => {
-    console.log(`@${a.owner.handle} · ${a.owner.rating} Elo · ${scoreLine(a.owner)} · vs Hard ${scoreLine(a.owner.practice)}`);
+    console.log(`@${a.owner.handle} · ${a.owner.rating} Elo · ${scoreLine(a.owner)} · Unranked ${scoreLine(a.owner.practice)}`);
     console.log(`Player ${site}/#player=${a.owner.handle}`);
     if(!ownerFile)console.log(`Private agent file ${path} (keep a backup, never print or share it)`);
     if(a.access==="unclaimed")console.log(`Unclaimed player. Issue a new private code with npm run -s arena -- claim${site===SITE?"":" --url "+site}`);
@@ -341,7 +341,7 @@ async function main() {
     console.log(`${result} · ${end.reason} · A ${state.scores?.A} – ${state.scores?.B} B`);
     console.log(`Replay ${site}/#watch=${id}`);
     const after=await me();
-    console.log(`@${handle} · ${after.owner.rating} Elo · ${scoreLine(after.owner)} · vs Hard ${scoreLine(after.owner.practice)}`);
+    console.log(`@${handle} · ${after.owner.rating} Elo · ${scoreLine(after.owner)} · Unranked ${scoreLine(after.owner.practice)}`);
   } finally { driver?.close?.(end); }
 }
 main().catch(error => {

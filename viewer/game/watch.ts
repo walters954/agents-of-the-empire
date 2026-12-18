@@ -85,7 +85,7 @@ export function watch(id:string) {
         <div class="commentary"><h3>Battle log</h3><ul id="battle-events"></ul></div>
         <div class="booth-actions"><a class="btn gold" href="#arena">${icon("swords")} Enter arena</a><a href="#battles" class="text-link">All battles</a></div>
         <div class="feed-foot"><p class="fine" id="feed-note"></p>
-        ${!m.ranked && !m.id.includes("-")?`<a class="text-link" href="#rankings&mode=practice&view=models">Models vs Hard ${icon("right",11)}</a>`:""}</div>
+        ${!m.ranked && !m.id.includes("-")?`<a class="text-link" href="#rankings&mode=practice&view=models">Unranked models ${icon("right",11)}</a>`:""}</div>
       </section>
     </div>`;
     field=new Board(m.options.field,i=>inspect(frames[frame],i));

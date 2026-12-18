@@ -1,5 +1,5 @@
 import { RULES, type PlayerId } from "../../src/rules.ts";
-import { dist, occupant, path, type Action, type Building, type GameState, type Pos, type Unit } from "../../src/sim.ts";
+import { adjacentOre, dist, occupant, path, type Action, type Building, type GameState, type Pos, type Unit } from "../../src/sim.ts";
 export type Piece = Unit | Building;
 export const label = { worker: "Worker", soldier: "Soldier", hq: "HQ", barracks: "Barracks" };
 export const maxHp = (u: Piece) => ({ ...RULES.units, ...RULES.buildings })[u.kind].hp;
@@ -10,7 +10,7 @@ export const pieces = (s: GameState) => [...s.units, ...s.buildings];
 export const pieceAt = (s: GameState, k: number) => pieces(s).find(u => keyOf(u) === k);
 export const info = (u: Piece) => `${label[u.kind]} · ${u.hp}/${maxHp(u)} HP`;
 export const readyUnits = (s: GameState, p: PlayerId) => s.units.filter(u => u.owner === p && !u.acted);
-export const canGather = (s: GameState, u: Piece) => u.kind === "worker" && s.ore.find(o => dist(u,o)<=1 && o.amount>0);
+export const canGather = (s: GameState, u: Piece) => u.kind === "worker" && adjacentOre(s.ore,u);
 
 export function targets(s: GameState, p: PlayerId, selected: Piece | undefined, building = false) {
   const map = new Map<number,Action>();

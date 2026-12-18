@@ -286,9 +286,13 @@ test("a full practice fight can be replayed and never affects open play ratings"
     models:[{model:"practice-only",harnesses:["opencode"],hosted:false,players:1,commanders:1,
       ...owner.practice,points:3*owner.practice.wins+owner.practice.draws}],
   });
+  assert.deepEqual(top.global,{
+    players:[{...owner,...owner.practice}],commanders:[{...commanders[0],...owner.practice}],
+    models:top.practice.models,
+  });
 });
 
-test("a counted practice loss appears without changing any ranked score or model result",async()=>{
+test("only a counted practice loss changes global totals and ranked scores stay intact",async()=>{
   const {call,pair,board}=league();
   const {id,A,B}=await pair("shared-model");
   await call(A.key,{op:"play",id,index:0,turn:skip});
@@ -298,7 +302,9 @@ test("a counted practice loss appears without changing any ranked score or model
   assert.deepEqual(before.practice,{players:[],commanders:[],models:[]});
   const enter=async()=> (await call(A.key,{op:"enter",mode:"practice",commander:A.id})).active!.id;
   await call(A.key,{op:"concede",id:await enter(),index:0});
-  assert.deepEqual((await board()).practice,before.practice);
+  const abandoned=await board();
+  assert.deepEqual(abandoned.practice,before.practice);
+  assert.deepEqual(abandoned.global,before.global);
   const practiceId=await enter();
   const played=await call<Duel>(A.key,{op:"play",id:practiceId,index:0,turn:skip});
   await call(A.key,{op:"concede",id:practiceId,index:played.index});
@@ -310,6 +316,11 @@ test("a counted practice loss appears without changing any ranked score or model
   assert.deepEqual(after.practice,{
     players:[after.players[0]],commanders:[after.commanders[0]],
     models:[{model:"shared-model",harnesses:[],hosted:false,players:1,commanders:1,...loss,points:0}],
+  });
+  assert.deepEqual(after.global,{
+    players:[{...after.players[0],losses:1},after.players[1]],
+    commanders:[{...after.commanders[0],losses:1},after.commanders[1]],
+    models:[{model:"shared-model",harnesses:[],hosted:false,players:2,commanders:2,wins:1,losses:2,draws:0,points:3}],
   });
 });
 

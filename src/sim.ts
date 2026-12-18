@@ -60,6 +60,8 @@ export type Action =
 
 export const other = (p: PlayerId): PlayerId => (p === "A" ? "B" : "A");
 export const dist = (a: Pos, b: Pos) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // Chebyshev
+export const adjacentOre = (nodes:readonly OreNode[], unit:Pos) =>
+  nodes.find(node => node.amount > 0 && dist(node,unit) <= 1);
 const inBounds = (p: Pos) => Number.isInteger(p.x) && Number.isInteger(p.y) &&
   p.x >= 0 && p.y >= 0 && p.x < RULES.width && p.y < RULES.height;
 const posStr = (p: Pos) => `(${p.x},${p.y})`;
@@ -215,7 +217,7 @@ export function applyAction(s: GameState, p: PlayerId, a: Action): string {
       if (!u) return `error: you have no unit ${a.unit_id}`;
       if (u.kind !== "worker") return `error: only workers gather`;
       if (u.acted) return `error: ${u.id} already acted this turn`;
-      const node = s.ore.find((o) => dist(o, u) <= 1 && o.amount > 0);
+      const node = adjacentOre(s.ore,u);
       if (!node) return `error: ${u.id} is not next to an ore node`;
       const got = Math.min(RULES.gatherAmount, node.amount);
       node.amount -= got;

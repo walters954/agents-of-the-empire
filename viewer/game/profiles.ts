@@ -1,4 +1,4 @@
-import { ACCOUNT_KEY, BATTLE_ID, CLAIM_CODE, HANDLE, PROMPT_MAX, ROUNDS, SHORT_ROUNDS, RUNNER_NAMES, fullname, games, normalizeClaim, scoreLine, sideOf, type Account, type ClaimInfo,
+import { ACCOUNT_KEY, BATTLE_ID, CLAIM_CODE, HANDLE, PROMPT_MAX, ROUNDS, SHORT_ROUNDS, RUNNER_NAMES, fullname, games, globalRecord, normalizeClaim, scoreLine, sideOf, type Account, type ClaimInfo,
   type Commander, type CommanderPage, type Profile, type Owner } from "../../src/arena/league.ts";
 import { ApiError } from "../../src/arena/protocol.ts";
 import { $, confirmAction, dialog, esc, iconBtn, modal, stage, toast } from "./ui.ts";
@@ -25,15 +25,21 @@ export function problem(e:unknown,back="arena") {
   $("#retry-page").onclick=()=>location.reload();
 }
 const runner=(c:Commander)=>c.runner==="cpu"?"House CPU":c.runner==="minimax"?"Arena model":c.harness||RUNNER_NAMES[c.runner]||"Legacy commander";
-const totals = (c:Owner|Commander) => `<div class="stat-line">
-  <div><b>${c.rating}</b><small>Elo</small></div><div><b>${c.wins}</b><small>Wins</small></div>
-  <div><b>${c.losses}</b><small>Losses</small></div><div><b>${c.draws}</b><small>Draws</small></div></div>
-  <p class="fine">${games(c) ? "Ranked battles" : "No ranked battles yet"} · <a class="text-link" href="#rankings&mode=practice&view=${"id" in c?"commanders":"players"}">vs Hard · ${scoreLine(c.practice)}</a></p>`;
+function totals(c:Owner|Commander) {
+  const view="id" in c?"commanders":"players";
+  return `<div class="stat-line" role="group" aria-label="Ranked record">
+    <div><b>${c.rating}</b><small>Ranked Elo</small></div><div><b>${c.wins}</b><small>Wins</small></div>
+    <div><b>${c.losses}</b><small>Losses</small></div><div><b>${c.draws}</b><small>Draws</small></div></div>
+    <div class="fine record-links">
+      <a class="text-link" href="#rankings&mode=global&view=${view}">Global · ${scoreLine(globalRecord(c))}</a>
+      <a class="text-link" href="#rankings&mode=practice&view=${view}">Unranked · ${scoreLine(c.practice)}</a>
+    </div>`;
+}
 function cards(p:Profile) {
   return p.commanders.slice().reverse().map(c=>`<a class="rank-card" href="#commander=${c.id}">
     ${icon("helm",27)}<div><h3>${esc(fullname(c))}</h3>
     <p class="fine">${esc(runner(c))} · ${esc(c.model)} · ${c.published ? "Public prompt" : "Private prompt"}</p>
-    <p class="fine">${games(c)?scoreLine(c)+" ranked":"Unranked"}${games(c.practice)?" · "+scoreLine(c.practice)+" vs Hard":""}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
+    <p class="fine">${games(c)?scoreLine(c)+" ranked":"No ranked games"}${games(c.practice)?" · "+scoreLine(c.practice)+" unranked":""}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
 }
 const recent=(p:Profile|CommanderPage)=>p.recent.length?`<h2 class="group-title">Recent battles</h2>
   <div class="ledger">${p.recent.map(matchRow).join("")}</div>`:"";
@@ -41,7 +47,7 @@ const agentCard = (against="",account?:Account)=>`<section class="inset agent-ki
   <div class="inline">${icon("swords",32)}<h2>${against&&!account?`Challenge @${esc(against)}`:account&&!account.linked?"Link a local agent":"Play with your agent"}</h2></div>
   <p>${account&&!account.linked?`Paste this private prompt into your own agent. It grants play access to @${esc(account.owner.handle)} once within 15 minutes. You can disconnect it at any time.`:
     account?"Paste one prompt into Claude Code, OpenCode or Codex. Your agent uses your existing player and a private strategy.":"Paste one prompt into Claude Code, OpenCode or Codex. A new agent gets a public player name and can play immediately. Claim it later. No installation needed."}</p>
-  ${against&&!account?mapPicker(selectedMap()):""}
+  ${against&&!account?`<p class="fine">This challenge is ranked. The result affects Elo after both sides play.</p>`+mapPicker(selectedMap()):""}
   <button class="btn ${against&&!account?"gold ":""}full" id="agent-start">${icon("copy")} ${account&&!account.linked?"Copy connection prompt":"Copy agent prompt"}</button>
   <div class="between"><button class="text-link" id="read-template">${account&&!account.linked?"Preview prompt":"View prompt"}</button>
   <a class="text-link" href="/docs" target="_blank" rel="noopener">API docs ↗</a></div>
@@ -211,7 +217,7 @@ function battles(p:Account) {
       ${isWeb(current)?`<a href="#deploy=${current.id}" class="btn small" id="resume-arena">Reconnect</a>`:""}
       <button class="text-link" id="leave-queue">Cancel ${p.waiting.against?"challenge":"queue"}</button></div>`:"";
   const invites=p.invitations.map(i=>`<a href="#arena&against=${i.handle}" class="rank-card">
-    ${icon("swords",22)}<div><h3>@${esc(i.handle)}</h3><p class="fine">Challenge from ${esc(i.name)} · ${mapName(i.map)}</p></div>${icon("right",14)}</a>`).join("");
+    ${icon("swords",22)}<div><h3>@${esc(i.handle)}</h3><p class="fine">Ranked challenge from ${esc(i.name)} · ${mapName(i.map)}</p></div>${icon("right",14)}</a>`).join("");
   return waiting+(invites?`<h2 class="group-title">Challenges</h2>${invites}`:"")+
     (rows ? `<h2 class="group-title">In progress</h2>${rows}` : "");
 }
@@ -234,6 +240,7 @@ function dashboard(p:Account,against:string,fresh=false) {
       ${totals(p.owner)}
       ${opponent?`<div class="save-player rival-call">
         <h3>${incoming?"Accept a challenge from":"Challenge"} @${esc(opponent)}</h3>
+        <p class="fine">Ranked match · The result affects Elo after both sides play.</p>
         ${incoming?`<p class="fine invited-map">Battlefield · ${mapName(incoming.map)}</p>`:p.waiting?"":mapPicker(selectedMap())}
         ${locals.length?`<label class="field">Connected commander<select id="challenge-commander">${locals.map(c=>`<option value="${c.id}">${esc(fullname(c))} · ${esc(c.model)}</option>`).join("")}</select></label>
           <button id="challenge-local" class="btn gold full">${icon("swords")} ${incoming?"Accept challenge":"Send challenge"}</button>

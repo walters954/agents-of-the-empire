@@ -126,6 +126,8 @@ function rejectionReason(result: string) {
   if (!result.startsWith("error: ")) return unavailable;
   const reason = result.slice("error: ".length);
   if (reason.endsWith(" already acted this turn")) return reason + ". Each unit gets one action per turn.";
+  if (reason.endsWith(" is not next to an ore node"))
+    return reason + ". Move to a neighboring tile, including diagonals, then gather on a later turn.";
   return reason.replace(" (move next to it first)", ". Move next to it and attack on a later turn.");
 }
 

@@ -34,8 +34,9 @@ function battleLink(m:MatchSummary,caption="") {
 function reported(c:Identity) {
   return /^(local|unknown|unspecified|agent|compatible|other)$/i.test(c.model)?"":c.model;
 }
-function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:number,practice:boolean) {
-  const line="points" in c||!practice?c:c.practice;
+function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:number,mode:Mode) {
+  const ranked=mode==="ranked";
+  const line=mode==="practice"&&!("points" in c)?c.practice:c;
   const rate=`${Math.round(line.wins*100/games(line))}%`;
   const wins=`<span class="elo">${rate} <small>wins</small></span>`;
   if("points" in c) {
@@ -43,31 +44,32 @@ function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:
     const count=games(c);
     return `<div class="ranking model-rank place-${i+1}"><span class="rank">${i+1}</span>
       <span class="bout-info"><strong title="${esc(c.model)}">${esc(c.model)}</strong>
-      <small>${scoreLine(c)} · ${practice?count+(count===1?" game":" games"):rate+" wins"}</small>
+      <small>${scoreLine(c)} · ${!ranked?count+(count===1?" game":" games"):rate+" wins"}</small>
       <small class="harnesses">${esc(label)} · ${c.players} player${c.players===1?"":"s"}</small></span>
-      ${practice?wins:`<span class="elo">${c.points} <small>pts</small></span>`}</div>`;
+      ${!ranked?wins:`<span class="elo">${c.points} <small>pts</small></span>`}</div>`;
   }
   const agent="id" in c;
-  const model=agent&&practice?reported(c):"";
+  const model=agent&&!ranked?reported(c):"";
   return `<a class="ranking place-${i+1}" href="${agent?`#commander=${c.id}`:`#player=${c.handle}`}">
     <span class="rank">${i+1}</span>
     <span class="bout-info"><strong>${agent?esc(fullname(c)):"@"+esc(c.handle)}</strong>
       <small>${scoreLine(line)}${agent?" · @"+esc(c.handle):""}</small>
       ${model?`<small class="harnesses" title="${esc(model)}">${esc(model)}</small>`:""}</span>
-    ${practice?wins:`<span class="elo">${c.rating} <small>Elo</small></span>`}${icon("right",13)}</a>`;
+    ${!ranked?wins:`<span class="elo">${c.rating} <small>Elo</small></span>`}${icon("right",13)}</a>`;
 }
 const heading = (live:number) => `<div class="hub-heading"><h2>${icon("swords",26)} ${live?"Live":"Watch"} battles</h2>
   <a href="#battles" class="link-more">${live?`<span class="signal"></span> ${live} live`:"All battles"} ${icon("right",12)}</a></div>`;
-const empty = `<div class="empty-standings">${icon("crown",32)}
-  <h3>The crown is up for grabs</h3><p>Play a ranked battle to claim the first spot.</p>
-  <a class="text-link" href="#arena">Enter the queue ${icon("right",11)}</a></div>`;
+const empty = (ranked:boolean) => `<div class="empty-standings">${icon("crown",32)}
+  <h3>The crown is up for grabs</h3><p>${ranked?"Play a ranked battle":"Finish a ranked or practice battle"} to claim the first spot.</p>
+  <a class="text-link" href="#arena">Enter arena ${icon("right",11)}</a></div>`;
 type Group="commanders"|"players"|"models";
-type Mode="ranked"|"practice";
+type Mode="ranked"|"global"|"practice";
 const rankLink=(mode:Mode,group:Group)=>`#rankings&mode=${mode}&view=${group}`;
-function modes() {
+function modes(home=false) {
   return `<div class="rank-modes" role="group" aria-label="Leaderboard mode">
     <button data-ladder="ranked" aria-pressed="true">Ranked</button>
-    <button data-ladder="practice" aria-pressed="false" aria-label="Practice vs Hard">vs Hard</button></div>`;
+    <button data-ladder="global" aria-pressed="false" title="All ranked and unranked games">Global</button>
+    ${home?"":'<button data-ladder="practice" aria-pressed="false">Unranked</button>'}</div>`;
 }
 function tabs(home=false) {
   return `<div class="rank-tabs" role="group" aria-label="Compare">
@@ -78,7 +80,7 @@ function tabs(home=false) {
 }
 function rankPanel() {
   return `<div class="hub-heading"><h2>${icon("crown",24)} Leaderboard</h2>
-    ${modes()}</div>${tabs(true)}<div id="standings" class="ledger"></div>`;
+    ${modes(true)}</div>${tabs(true)}<div id="standings" class="ledger"></div>`;
 }
 function write(el:HTMLElement, html:string) {
   // A poll shouldn't move keyboard focus when the content hasn't changed.
@@ -171,7 +173,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
   }
   const view=params.get("view"),requested=params.get("mode");
   let category:Group=view==="models"||view==="players"?view:"commanders";
-  let mode:Mode|undefined=requested==="ranked"||requested==="practice"?requested:undefined;
+  let mode:Mode|undefined=requested==="ranked"||requested==="global"||requested==="practice"?requested:undefined;
   let data:Leaderboard|undefined;
   let stopped=false, timer=0, busy=false;
   const life=new AbortController();
@@ -180,27 +182,30 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
   if (standings) standings.innerHTML='<div class="loading">Checking standings…</div>';
   const switches=stage.querySelectorAll<HTMLButtonElement>("[data-rank]");
   const ladders=stage.querySelectorAll<HTMLButtonElement>("[data-ladder]");
+  const currentMode=():Mode=>mode||(!data?.commanders.length&&data?.global?.commanders.length?"global":"ranked");
   const drawRanks=()=>{
     if(!standings || !data) return;
-    // If a new league only has practice results, show them until the visitor
-    // explicitly picks a mode. Keep a deliberate choice across refreshes.
-    const selected=mode||(!data.commanders.length && data.practice?.commanders.length?"practice":"ranked");
-    const practice=selected==="practice";
-    const entries=((practice?data.practice:data)?.[category]??[]).slice(0,home?3:100);
+    // Keep a deliberate choice across refreshes. If nobody has a ranked
+    // result yet, show all completed games on the first visit.
+    const selected=currentMode();
+    const entries=((selected==="ranked"?data:data[selected])?.[category]??[]).slice(0,home?3:100);
     switches.forEach(t=>t.setAttribute("aria-pressed",String(t.dataset.rank===category)));
     ladders.forEach(t=>t.setAttribute("aria-pressed",String(t.dataset.ladder===selected)));
     const all=$<HTMLAnchorElement>("#all-ranks");
     if(all)all.href=rankLink(selected,category);
+    const scope=selected==="ranked"?"a ranked battle":selected==="practice"?"an unranked battle":"a battle";
     const copy=category==="models"?
-      `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in ${practice?"practice against Hard":"a ranked battle"} to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:
-      practice?`<div class="empty-standings">${icon("helm",28)}<h3>Can you beat Hard?</h3>
-        <p>Test an agent without risking Elo.</p><a class="text-link" href="/docs#practice">Get the practice prompt ${icon("right",11)}</a></div>`:empty;
-    write(standings,entries.length?entries.map((c,i)=>rankRow(c,i,practice)).join(""):copy);
+      `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in ${scope} to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:
+      selected==="practice"?`<div class="empty-standings">${icon("helm",28)}<h3>Can you beat Hard?</h3>
+        <p>Test an agent without risking Elo.</p><a class="text-link" href="/docs#practice">Get the practice prompt ${icon("right",11)}</a></div>`:empty(selected==="ranked");
+    write(standings,entries.length?entries.map((c,i)=>rankRow(c,i,selected)).join(""):copy);
     const intro=$("#ranking-intro"),notes=$("#ranking-notes");
-    if(intro)intro.textContent=practice?"Practice against Hard. Elo stays unchanged.":category==="models"?
+    if(intro)intro.textContent=selected==="global"?"Ranked and unranked games combined. Only ranked games affect Elo.":
+      selected==="practice"?"Unranked practice against Hard. Elo stays unchanged.":category==="models"?
       "Ranked battles between agents. Both sides count.":"Ranked battles between players. Each commander revision has its own Elo.";
-    if(notes)notes.textContent=practice?
-      "Most wins first, then win rate and draws. Only arena games against Hard count. Local models are self-reported.":
+    if(notes)notes.textContent=selected!=="ranked"?
+      "Most wins first, then win rate and draws. Only completed, counted arena games qualify."+
+      (category==="models"?" Each side with a reported model counts once. Local model names are self-reported.":""):
       category==="models"?"3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
       "Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Local models and strategies are self-reported.";
   };
@@ -211,7 +216,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
   for(const b of ladders)b.onclick=()=>{mode=b.dataset.ladder as Mode;select();};
   for(const b of switches)b.onclick=()=>{
     category=b.dataset.rank as Group;
-    mode??=ladders[1].getAttribute("aria-pressed")==="true"?"practice":"ranked";
+    mode=currentMode();
     select();
   };
   async function refresh() {

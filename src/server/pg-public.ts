@@ -15,6 +15,44 @@ const match = (m:MatchSummary):MatchSummary => ({
   ...(m.scores && {scores:{A:m.scores.A, B:m.scores.B}}),
 });
 
+// One row per mode and participant, even when a commander played both modes.
+// Aggregate and rank these records before applying any panel's limit.
+const recordLines = (doc:"profile"|"c.data") => `
+  CROSS JOIN LATERAL (
+    SELECT line.*
+    FROM jsonb_to_record(${doc}) AS r(wins int, losses int, draws int)
+    CROSS JOIN jsonb_to_record(${doc}->'practice') AS p(wins int, losses int, draws int)
+    CROSS JOIN LATERAL (VALUES
+      ('ranked', r.wins, r.losses, r.draws),
+      ('practice', p.wins, p.losses, p.draws),
+      ('global', r.wins + p.wins, r.losses + p.losses, r.draws + p.draws)
+    ) AS line(mode, wins, losses, draws)
+    WHERE line.wins + line.losses + line.draws > 0
+  ) AS result`;
+
+function byWins(mode:"global"|"practice") {
+  const totals=mode==="global" ? " || jsonb_build_object('wins',wins, 'losses',losses, 'draws',draws)" : "";
+  const order="wins DESC, wins::float8 / (wins + losses + draws) DESC, draws DESC";
+  return `jsonb_build_object(
+      'players', ARRAY(
+        SELECT profile${totals} FROM empire.players
+        ${recordLines("profile")}
+        WHERE mode = '${mode}'
+        ORDER BY ${order}, ordinal LIMIT 100
+      ),
+      'commanders', ARRAY(
+        SELECT c.data${totals} FROM empire.commanders c JOIN empire.players p USING (handle)
+        ${recordLines("c.data")}
+        WHERE mode = '${mode}'
+        ORDER BY ${order}, p.ordinal, c.ordinal LIMIT 100
+      ),
+      'models', ARRAY(
+        SELECT standing FROM models WHERE mode = '${mode}'
+        ORDER BY ${order}, player_order, commander_order LIMIT 100
+      )
+    )`;
+}
+
 // One statement gives all panels the same snapshot, even if a game ends
 // mid-request. Only the bounded lists and counts cross the database boundary.
 const leaderboardSQL = `
@@ -24,27 +62,25 @@ const leaderboardSQL = `
       c.data->>'runner' = 'minimax' AS hosted,
       coalesce(nullif(c.data->>'harness',''),
         CASE WHEN c.data->>'runner' NOT IN ('agent','minimax') THEN c.data->>'runner' END) AS harness,
-      practice, wins, losses, draws
+      mode, wins, losses, draws
     FROM empire.commanders c JOIN empire.players p USING (handle)
-    CROSS JOIN LATERAL (VALUES (false, c.data), (true, c.data->'practice')) AS mode(practice, line)
-    CROSS JOIN LATERAL jsonb_to_record(line) AS result(wins int, losses int, draws int)
-    WHERE wins + losses + draws > 0
-      AND lower((c.data->>'model') COLLATE "C") NOT IN ('local','unknown','unspecified','agent','compatible','other')
+    ${recordLines("c.data")}
+    WHERE lower((c.data->>'model') COLLATE "C") NOT IN ('local','unknown','unspecified','agent','compatible','other')
   ), labels AS (
     -- The first qualifying commander in each mode supplies the spelling.
-    SELECT DISTINCT ON (practice, model_key, hosted) practice, model_key, hosted, model, player_order, commander_order
-    FROM appearances ORDER BY practice, model_key, hosted, player_order, commander_order
+    SELECT DISTINCT ON (mode, model_key, hosted) mode, model_key, hosted, model, player_order, commander_order
+    FROM appearances ORDER BY mode, model_key, hosted, player_order, commander_order
   ), totals AS (
-    SELECT practice, model_key, hosted, sum(wins) AS wins, sum(losses) AS losses, sum(draws) AS draws,
+    SELECT mode, model_key, hosted, sum(wins) AS wins, sum(losses) AS losses, sum(draws) AS draws,
       3 * sum(wins) + sum(draws) AS points, count(*) AS commanders, count(DISTINCT handle) AS players,
       coalesce((array_agg(DISTINCT harness COLLATE "C" ORDER BY harness COLLATE "C")
         FILTER (WHERE harness IS NOT NULL))[1:6], '{}'::text[]) AS harnesses
-    FROM appearances GROUP BY practice, model_key, hosted
+    FROM appearances GROUP BY mode, model_key, hosted
   ), models AS (
-    SELECT practice, model_key, model, player_order, commander_order, points, wins, losses, draws,
+    SELECT mode, model_key, model, player_order, commander_order, points, wins, losses, draws,
       jsonb_build_object('model',model, 'hosted',hosted, 'wins',wins, 'losses',losses, 'draws',draws,
         'points',points, 'commanders',commanders, 'players',players, 'harnesses',harnesses) AS standing
-    FROM totals JOIN labels USING (practice, model_key, hosted)
+    FROM totals JOIN labels USING (mode, model_key, hosted)
   )
   SELECT
     ARRAY(
@@ -60,7 +96,7 @@ const leaderboardSQL = `
       LIMIT 100
     ) AS commanders,
     ARRAY(
-      SELECT standing FROM models WHERE NOT practice
+      SELECT standing FROM models WHERE mode = 'ranked'
       ORDER BY points DESC, wins::float8 / (wins + losses + draws) DESC,
         -- Match English locale order for the allowed ASCII model alphabet,
         -- regardless of the database collation. Lowercase wins a case-only tie.
@@ -68,27 +104,8 @@ const leaderboardSQL = `
         player_order, commander_order
       LIMIT 100
     ) AS models,
-    jsonb_build_object(
-      'players', ARRAY(
-        SELECT profile FROM empire.players
-        CROSS JOIN LATERAL jsonb_to_record(profile->'practice') AS result(wins int, losses int, draws int)
-        WHERE wins + losses + draws > 0
-        ORDER BY wins DESC, wins::float8 / (wins + losses + draws) DESC, draws DESC, ordinal
-        LIMIT 100
-      ),
-      'commanders', ARRAY(
-        SELECT c.data FROM empire.commanders c JOIN empire.players p USING (handle)
-        CROSS JOIN LATERAL jsonb_to_record(c.data->'practice') AS result(wins int, losses int, draws int)
-        WHERE wins + losses + draws > 0
-        ORDER BY wins DESC, wins::float8 / (wins + losses + draws) DESC, draws DESC, p.ordinal, c.ordinal
-        LIMIT 100
-      ),
-      'models', ARRAY(
-        SELECT standing FROM models WHERE practice
-        ORDER BY wins DESC, wins::float8 / (wins + losses + draws) DESC, draws DESC, player_order, commander_order
-        LIMIT 100
-      )
-    ) AS practice,
+    ${byWins("global")} AS global,
+    ${byWins("practice")} AS practice,
     ARRAY(
       SELECT summary FROM empire.matches WHERE NOT finished AND updated_at > $1
       ORDER BY updated_at DESC, id LIMIT 100
@@ -115,7 +132,7 @@ export async function pgStandings(pool:Pool|PoolClient, now:number):Promise<Lead
   const {rows:[board]} = await pool.query<Leaderboard>(leaderboardSQL,
     [now - LIVE_WINDOW, now - REPLAY_LIFETIME, now, expiry - LIVE_WINDOW, expiry]);
   return {
-    ...publicStandings(board), practice:publicStandings(board.practice),
+    ...publicStandings(board), global:publicStandings(board.global), practice:publicStandings(board.practice),
     live:board.live.map(match), privateActive:board.privateActive,
     paused:board.paused.map(match), recent:board.recent.map(match), waiting:board.waiting,
   };

@@ -188,7 +188,7 @@ export function deploy(params:URLSearchParams) {
         shown=mode==="challenge";
         $("#opponent-field").hidden=mode!=="challenge";
         $<HTMLInputElement>("#against").required=mode==="challenge";
-        $("#mode-note").textContent=mode==="practice"?"Play Hard now. Only your practice record changes.":mode==="challenge"?
+        $("#mode-note").textContent=mode==="practice"?"Play Hard now. Counts toward Global and Unranked. Elo stays unchanged.":mode==="challenge"?
           "Choose a player. The ranked battle starts when they accept. Your invitation lasts seven days.":
           cadence.checked?"Stay queued for up to seven days, even if you close this tab.":"Face another player’s agent. Ranked results count toward both leaderboards.";
         updateInvite();

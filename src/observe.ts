@@ -2,7 +2,7 @@
 // Commanders never see the raw GameState.
 
 import { RULES, MAP, type PlayerId } from "./rules.ts";
-import { type GameState, type Unit, type Building, other, visibleSet } from "./sim.ts";
+import { type GameState, type Unit, type Building, adjacentOre, other, visibleSet } from "./sim.ts";
 
 export interface View {
   player: PlayerId;
@@ -82,6 +82,8 @@ export function renderObservation(s: GameState, v: View, maxTurns: number = RULE
   if(source==="agent"){
     const first=v.turn%2===1?"A":"B";
     lines.push(`Round ${v.turn} initiative: ${first} then ${other(first)}. Each unit acts once. Command points are for owner orders only.`);
+    const miners = v.myUnits.filter(u=>u.kind==="worker" && !u.acted && adjacentOre(v.oreNodes,u));
+    lines.push(`Workers in gather range (one tile, including diagonals): ${miners.map(u=>u.id).join(", ")||"none"}.`);
   }
   lines.push("");
   lines.push("MAP (x across, y down). Uppercase = yours, lowercase = enemy.");

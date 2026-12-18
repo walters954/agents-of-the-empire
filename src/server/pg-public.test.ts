@@ -29,22 +29,50 @@ function member(handle:string, i:number, practice={wins:5,losses:i%3,draws:i%4})
   return {owner, agentHash:hash("key-"+handle), entries:[{data:commander,fingerprint:hash(secret)}]};
 }
 
-test("practice orders players, commanders and models by wins, win rate, draws and original order",()=>{
+test("global and practice order players, commanders and models by wins, win rate, draws and original order",()=>{
   const records = [
     ["draws",0,0,10], ["perfect",1,0,0], ["victor",2,8,0], ["zulu",1,1,0],
     ["tiebreak",1,0,1], ["alpha",1,1,0], ["unplayed",0,0,0], ["loss",0,1,0],
   ] as const;
   const members=records.map(([handle,wins,losses,draws],i)=>{
     const m=member(handle,i+16,{wins,losses,draws});
+    const ranked={...noGames,wins:handle==="draws"?2:0};
+    Object.assign(m.owner,ranked);
+    Object.assign(m.entries[0].data,ranked);
     m.entries[0].data.model=handle;
     return m;
   });
-  const {practice}=standings({members,active:[],recent:[]},now);
-  const order=["victor","perfect","tiebreak","zulu","alpha","draws","loss"];
-  assert.deepEqual(practice.players.map(p=>p.handle),order);
-  assert.deepEqual(practice.commanders.map(c=>c.handle),order);
-  assert.deepEqual(practice.models.map(m=>m.model),order);
+  const {practice,global}=standings({members,active:[],recent:[]},now);
+  for(const [board,order] of [
+    [practice,["victor","perfect","tiebreak","zulu","alpha","draws","loss"]],
+    [global,["victor","draws","perfect","tiebreak","zulu","alpha","loss"]],
+  ] as const){
+    assert.deepEqual(board.players.map(p=>p.handle),order);
+    assert.deepEqual(board.commanders.map(c=>c.handle),order);
+    assert.deepEqual(board.models.map(m=>m.model),order);
+  }
   assert.equal(practice.models.find(m=>m.model==="draws")?.points,10);
+});
+
+test("a mixed record outside both top 100 lists can lead global standings",()=>{
+  const members=Array.from({length:201},(_,i)=>{
+    const mixed=i===200;
+    const m=member("player"+i,i+16,{...noGames,wins:mixed?2:i>=100?3:0});
+    const ranked={...noGames,wins:mixed?2:i<100?3:0,rating:mixed?1000:2000};
+    Object.assign(m.owner,ranked);
+    Object.assign(m.entries[0].data,ranked);
+    return m;
+  });
+  const board=standings({members,active:[],recent:[]},now);
+  for(const mode of [board,board.practice]){
+    assert.ok(!mode.players.some(p=>p.handle==="player200"));
+    assert.ok(!mode.commanders.some(c=>c.handle==="player200"));
+    assert.ok(!mode.models.some(m=>m.model==="model216"));
+  }
+  for(const rows of [board.global.players,board.global.commanders,board.global.models]){
+    assert.equal(rows.length,100);
+    assert.equal(rows[0].wins,4);
+  }
 });
 
 test("Postgres public views match league rules and exclude private fields", {
@@ -125,6 +153,17 @@ test("Postgres public views match league rules and exclude private fields", {
     expected.active.sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id));
   }
   await saveGames([...active,...finished]);
+  await t.test("global totals match local standings and count mixed commanders and owners once",async()=>{
+    const {global}=await pgStandings(db,now);
+    assert.deepEqual(global,standings(expected,now).global);
+    assert.deepEqual([global.players.length,global.commanders.length,global.models.length],[100,100,100]);
+    assert.deepEqual(global.models.filter(m=>m.model===HOSTED_MODEL).map(m=>m.hosted).sort(),[false,true]);
+    assert.deepEqual(global.models.find(m=>m.model==="DeepSeek"),{
+      model:"DeepSeek",hosted:false,players:2,commanders:10,harnesses:["a","b","c","d","e","f"],
+      wins:39,losses:18,draws:37,points:154,
+    });
+    assert.doesNotMatch(JSON.stringify(global),/private-canary|tokenHash|passkey|fingerprint|prompt/);
+  });
   await t.test("practice boards include unranked and winless entries, with separate public model totals",async()=>{
     const board=await pgStandings(db,now);
     const {players,commanders,models}=board.practice;

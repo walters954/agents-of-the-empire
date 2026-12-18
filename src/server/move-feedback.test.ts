@@ -50,6 +50,23 @@ test("mixed moves report original action indices and leave valid actions and cos
   assert.equal(saved.game.players.A.ore,7);
 });
 
+test("agents can see which workers are beside ore and recover from an out-of-range gather",async()=>{
+  const {A,B,id,move,post}=await pair();
+  const ready=async()=> (await post(A,{op:"observe",id})).observation.split("\n")
+    .find((line:string)=>line.startsWith("Workers in gather range"));
+  assert.match(await ready(),/including diagonals\): Aw2, Aw3\./);
+  // (2,0) is diagonally adjacent to the mine at (3,1). (0,1) is two tiles from ore.
+  await move(A,0,[{type:"move",unit_id:"Aw2",x:2,y:0},{type:"move",unit_id:"Aw3",x:0,y:1}]);
+  await move(B,1,[]);
+  await move(B,2,[]);
+  assert.match(await ready(),/including diagonals\): Aw2\.$/);
+  const reply=await move(A,3,[{type:"gather",unit_id:"Aw3"},{type:"gather",unit_id:"Aw2"}]);
+  assert.equal(reply.rejected,1);
+  assert.equal(reply.rejections[0].index,0);
+  assert.match(reply.rejections[0].reason,/neighboring tile.*gather on a later turn/);
+  assert.match(reply.observation,/Ore: 12\./);
+});
+
 test("hidden and nonexistent targets give equivalent private feedback, absent from later views and replay",async()=>{
   const {A,B,id,move,post,store,path} = await pair();
   const attack = (target_id:string)=>({type:"attack",unit_id:"Aw2",target_id,extra:"private guess"});

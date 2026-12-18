@@ -56,6 +56,9 @@ export async function fingerprint(prompt: string) {
 export interface RecordLine { wins: number; losses: number; draws: number }
 export interface Standing extends RecordLine { rating: number }
 export interface Owner extends Standing { handle: string; practice: RecordLine }
+export const globalRecord = (p:Owner):RecordLine => ({
+  wins:p.wins+p.practice.wins, losses:p.losses+p.practice.losses, draws:p.draws+p.practice.draws,
+});
 export interface Identity {
   id: string;
   handle: string;
@@ -144,6 +147,8 @@ export interface Standings {
   commanders: Commander[];
 }
 export interface Leaderboard extends Standings {
+  /** Combined records for all counted games. Ratings still reflect ranked play only. */
+  global: Standings;
   practice: Standings;
   live: MatchSummary[];
   /** Anonymous count only. Omitted when the store has no room index. */

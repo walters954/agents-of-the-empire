@@ -102,5 +102,11 @@ test("two new friends can register, challenge, accept, play and report using the
   const info=await callsEndpoint(store)(new Request(origin+"/api/calls"),"test");
   assert.equal((await info.json()).survey.reports,1);
   const board=await league(new Request(origin+"/api/league"),"test");
-  assert.equal((await board.json()).live[0].id,id);
+  const data=await board.json();
+  assert.equal(data.live[0].id,id);
+  for(const key of schemas.League.required)assert.ok(key in data,key);
+  for(const name of ["global","practice"]){
+    assert.deepEqual(Object.keys(data[name]).sort(),["commanders","models","players"]);
+    assert.ok(schemas.League.properties[name].$ref);
+  }
 });

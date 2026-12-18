@@ -568,13 +568,14 @@ test("online Hard games are watchable and feed a separate, shareable practice bo
   await expect(page.locator("#live-panel")).toContainText("Practice · deepseek-v4");
   await page.locator("#live-panel .bout").click();
   await expect(page.locator(".duel-label")).toHaveText("deepseek-v4");
-  await expect(page.getByRole("link",{name:"Models vs Hard"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Unranked models"})).toBeVisible();
   const turn=await send(token,{op:"move",id,index:0,actions:[]},"/api/agent");
   await send(token,{op:"concede",id,index:turn.match.index});
   await page.goto("/");
   const stats=page.locator("#standings");
   await expect(stats).toContainText("Kestrel");
-  await expect(page.locator('[data-ladder="practice"]')).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator('[data-ladder="global"]')).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator(".rank-modes")).not.toContainText("vs Hard");
   await expect(stats).toContainText("0W · 1L · 0D");
   await expect(stats).not.toContainText("Elo");
   await page.locator('[data-rank="models"]').click();
@@ -583,6 +584,9 @@ test("online Hard games are watchable and feed a separate, shareable practice bo
   await expect(stats).toContainText("1 game");
   await expect(stats).not.toContainText("pts");
   await page.locator("#all-ranks").click();
+  await expect(page).toHaveURL(/#rankings&mode=global&view=models$/);
+  await expect(page.locator("#ranking-intro")).toContainText("Ranked and unranked games combined");
+  await page.locator('[data-ladder="practice"]').click();
   await expect(page).toHaveURL(/#rankings&mode=practice&view=models$/);
   await expect(page.locator("#ranking-intro")).toContainText("Elo stays unchanged");
   await expect(stats).toContainText("0% wins");
@@ -600,9 +604,57 @@ test("online Hard games are watchable and feed a separate, shareable practice bo
   }
   await stats.locator(".ranking").click();
   await expect(page.locator(".stat-line")).toContainText("1000");
-  await expect(page.locator(".rank-card")).toContainText("0W · 1L · 0D vs Hard");
+  await expect(page.locator(".rank-card")).toContainText("0W · 1L · 0D unranked");
   await page.locator(".rank-card").click();
   await page.locator('.profile a[href*="mode=practice"]').click();
   await expect(stats).toContainText("Kestrel");
   await expect(page).toHaveURL(/#rankings&mode=practice&view=commanders$/);
+});
+
+test("Global combines ranked and unranked results across the same commander, player and model",async({page})=>{
+  const {bind,send,enroll}=setup();
+  const token="emp_"+newToken();
+  const agent=(body:object)=>send(token,body,"/api/agent");
+  const {commanderId}=await agent({op:"register",signup:true,handle:"miner",name:"Aurora",
+    model:"scout-v2",harness:"opencode",fingerprint:hash("Hunt for ore")});
+  const {match}=await agent({op:"start",mode:"practice",commanderId});
+  const practice=await agent({op:"move",id:match.id,index:0,actions:[]});
+  await send(token,{op:"concede",id:match.id,index:practice.match.index});
+  const rival=await enroll("rival");
+  await send(rival.token,{op:"enter",mode:"ranked",commander:rival.id});
+  const {match:ranked}=await agent({op:"start",commanderId});
+  for(const index of [0,1]){
+    const key=activeSide(index)===ranked.side?token:rival.token;
+    await send(key,{op:"play",id:ranked.id,index,turn:{actions:[]}});
+  }
+  await send(rival.token,{op:"concede",id:ranked.id,index:2});
+  await bind(page);
+  await page.goto("/");
+  const top=page.locator("#standings .place-1");
+  await expect(top).toContainText("Aurora");
+  await expect(top).toContainText("1016");
+  await expect(top).toContainText("1W · 0L · 0D");
+  await page.getByRole("button",{name:"Global",exact:true}).click();
+  for(const [group,name] of [["commanders","Aurora"],["players","@miner"],["models","scout-v2"]]){
+    await page.locator('[data-rank="'+group+'"]').click();
+    await expect(top).toContainText(name);
+    await expect(top).toContainText("1W · 1L · 0D");
+    await expect(top).toContainText("50% wins");
+    await expect(top).not.toContainText("Elo");
+  }
+  await page.locator("#all-ranks").click();
+  await expect(page).toHaveURL(/#rankings&mode=global&view=models$/);
+  await page.reload();
+  await expect(top).toContainText("2 games");
+  await page.getByRole("button",{name:"Unranked",exact:true}).click();
+  await expect(top).toContainText("0W · 1L · 0D");
+  await page.getByRole("button",{name:"Ranked",exact:true}).click();
+  await expect(top).toContainText("3 pts");
+  await page.locator('[data-rank="players"]').click();
+  await top.click();
+  await expect(page.locator(".record-links")).toContainText("Global · 1W · 1L · 0D");
+  await expect(page.locator(".record-links")).toContainText("Unranked · 0W · 1L · 0D");
+  await page.locator('.record-links a[href*="mode=global"]').click();
+  await expect(page).toHaveURL(/#rankings&mode=global&view=players$/);
+  await expect(top).toContainText("50% wins");
 });

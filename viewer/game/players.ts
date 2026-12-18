@@ -25,7 +25,7 @@ function crest(handle:string){
 }
 function line(p:Owner,picker:boolean){
   const handle=esc(p.handle),mine=p.handle===player();
-  const record=games(p)?scoreLine(p):games(p.practice)?scoreLine(p.practice)+" vs Hard":"Unranked";
+  const record=games(p)?scoreLine(p):games(p.practice)?scoreLine(p.practice)+" unranked":"Unranked";
   const title=`${crest(p.handle)}<span class="bout-info"><strong>@${handle}</strong><small>${record}</small></span>
     <span class="elo">${p.rating} <small>Elo</small></span>`;
   return picker?`<button type="button" class="player-row" data-user="${handle}" aria-label="Select @${handle}">${title}${icon("plus",14)}</button>`:

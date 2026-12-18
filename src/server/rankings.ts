@@ -4,7 +4,7 @@ import { newHandle } from "../arena/handles.ts";
 import { ApiError } from "../arena/protocol.ts";
 import {
   ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, SHORT_ROUNDS, RUNNERS, START_RATING,
-  games, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
+  games, globalRecord, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
   type Leaderboard, type MatchSummary, type ModelStanding, type Owner, type Profile, type RecordLine, type Standing, type Standings, type Ticket,
 } from "../arena/league.ts";
 import { hash } from "./rooms.ts";
@@ -143,17 +143,17 @@ export function publicStandings({players, commanders, models}:Standings):Standin
 
 // Only records with a counted game are eligible. A stable sort keeps member
 // and revision order for exact ties, including the first appearance of a model.
-function practiceOrder(a:RecordLine, b:RecordLine) {
+function winOrder(a:RecordLine, b:RecordLine) {
   return b.wins-a.wins || b.wins/games(b)-a.wins/games(a) || b.draws-a.draws;
 }
 
 // Each commander contributes its counted appearances in this mode. Aggregate
 // the known arena model separately from any self-reported model of that name.
-export function modelStandings(r:Registry, mode:"ranked"|"practice"="ranked"):ModelStanding[] {
+export function modelStandings(r:Registry, mode:"ranked"|"practice"|"global"="ranked"):ModelStanding[] {
   type Group={row:ModelStanding; owners:Set<string>; harnesses:Set<string>};
   const byModel=new Map<string,Group>();
   for(const {entries} of r.members)for(const {data:c} of entries){
-    const line=mode==="practice"?c.practice:c;
+    const line=mode==="global"?globalRecord(c):mode==="practice"?c.practice:c;
     if(!games(line)||/^(local|unknown|unspecified|agent|compatible|other)$/i.test(c.model))continue;
     const hosted=c.runner==="minimax";
     const key=String(hosted)+"/"+c.model.toLowerCase();
@@ -172,15 +172,17 @@ export function modelStandings(r:Registry, mode:"ranked"|"practice"="ranked"):Mo
     row.points+=3*line.wins+line.draws;
   }
   return [...byModel.values()].map(({row,harnesses})=>({...row,harnesses:[...harnesses].sort().slice(0,6)}))
-    .sort(mode==="practice"?practiceOrder:(a,b)=>b.points-a.points||b.wins/games(b)-a.wins/games(a)||a.model.localeCompare(b.model))
+    .sort(mode==="ranked"?(a,b)=>b.points-a.points||b.wins/games(b)-a.wins/games(a)||a.model.localeCompare(b.model):winOrder)
     .slice(0,100);
 }
 
 export function standings(r: Registry, now: number):Leaderboard {
   const ranked = <T extends Standing>(a: T[]) => a.filter(games)
     .sort((x,y) => y.rating - x.rating || y.wins - x.wins || x.losses - y.losses).slice(0,100);
+  const global = <T extends Owner>(a: T[]) => a.map(p=>({...p,...globalRecord(p)}))
+    .filter(games).sort(winOrder).slice(0,100);
   const practiced = <T extends Owner>(a: T[]) => a.filter(x=>games(x.practice))
-    .sort((x,y)=>practiceOrder(x.practice,y.practice)).slice(0,100);
+    .sort((x,y)=>winOrder(x.practice,y.practice)).slice(0,100);
   const players=r.members.map(m=>m.owner);
   const commanders=r.members.flatMap(m=>m.entries.map(e=>e.data));
   const sorted=r.active.slice().sort((a,b)=>b.updated-a.updated);
@@ -188,6 +190,7 @@ export function standings(r: Registry, now: number):Leaderboard {
     live: sorted.filter(m=>now-m.updated<LIVE_WINDOW).slice(0,100),
     paused: sorted.filter(m=>now-m.updated>=LIVE_WINDOW).slice(0,100),
     ...publicStandings({players:ranked(players), commanders:ranked(commanders), models:modelStandings(r)}),
+    global:publicStandings({players:global(players), commanders:global(commanders), models:modelStandings(r,"global")}),
     practice:publicStandings({players:practiced(players), commanders:practiced(commanders), models:modelStandings(r,"practice")}),
     recent: recent(r,now),
     waiting: r.members.filter(m => m.waiting && !m.waiting.against && m.waiting.until > now).length,
