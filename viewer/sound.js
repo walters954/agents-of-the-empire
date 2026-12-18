@@ -42,6 +42,9 @@ function noise({ dur = 0.15, vol = 0.15, delay = 0, cutoff = 1800 }) {
 }
 
 export const sfx = {
+  gather: () => { tone({ freq: 784, type: "sine", dur: .11, vol: .06 }); tone({ freq: 1175, type: "sine", dur: .17, vol: .04, delay: .06 }); },
+  turn: () => { tone({ freq: 392, type: "triangle", dur: .15, vol: .045 }); tone({ freq: 587, type: "triangle", dur: .18, vol: .045, delay: .09 }); },
+  defeat: () => [392, 330, 262, 196].forEach((freq, i) => tone({ freq, type: "triangle", dur: i === 3 ? .85 : .35, vol: .07, delay: i*.19 })),
   move: () => tone({ freq: 520, to: 600, type: "triangle", dur: 0.06, vol: 0.04 }),
   train: () => { tone({ freq: 392, type: "triangle", dur: 0.08, vol: 0.06 }); tone({ freq: 523, type: "triangle", dur: 0.1, vol: 0.06, delay: 0.07 }); },
   build: () => { noise({ dur: 0.08, vol: 0.12, cutoff: 900 }); noise({ dur: 0.08, vol: 0.12, cutoff: 900, delay: 0.12 }); },

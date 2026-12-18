@@ -7,7 +7,8 @@
     "noEmit": true,
     "strict": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true
   },
-  "include": ["src"]
+  "include": ["src", "api", "viewer/game/**/*.ts", "test/**/*.ts"]
 }

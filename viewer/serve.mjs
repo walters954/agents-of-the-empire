@@ -3,11 +3,19 @@
 //   GET /replays/...   a replay or live match file
 import { createServer } from "node:http";
 import { readFile, readdir, stat, unlink } from "node:fs/promises";
-import { join, normalize, extname } from "node:path";
+import { join, normalize, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
+import { compile, files, folders } from "./build.mjs";
+import { createApi } from "../src/server/api.ts";
+import { LocalStore } from "../src/server/store.ts";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
+const host = process.env.HOST || "127.0.0.1";
+const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+const api = createApi(new LocalStore(), loopback);
 const port = Number(process.env.PORT ?? 5173);
-const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".md": "text/plain; charset=utf-8" };
+const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8" };
 const replaysDir = join(root, "replays");
 const liveDir = join(replaysDir, "live");
 
@@ -67,25 +75,40 @@ async function listMatches() {
   return { live: live.sort(newest), saved: saved.sort(newest) };
 }
 
+await compile(true);
 createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", "http://x");
   try {
-    if (url.pathname === "/api/matches") {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+    if (loopback && !["127.0.0.1", "localhost", "[::1]", "agents-of-the-empire.localhost", "prompt-commanders.localhost"].includes(url.hostname)) {
+      return res.writeHead(403).end("Unknown host");
+    }
+    if (url.pathname === "/api/arena") {
+      const request = new Request(url, {
+        method: req.method, headers: req.headers,
+        ...(!["GET", "HEAD"].includes(req.method) && { body: Readable.toWeb(req), duplex: "half" }),
+      });
+      const response = await api(request, req.socket.remoteAddress);
+      res.writeHead(response.status, Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()));
+      return;
+    }
+    if (loopback && url.pathname === "/api/matches") {
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(await listMatches()));
       return;
     }
-    if (url.pathname === "/replays/") {
+    if (loopback && url.pathname === "/replays/") {
       // Older viewers asked for a plain file list.
       const files = (await readdir(replaysDir)).filter((f) => f.endsWith(".json")).sort().reverse();
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(files));
       return;
     }
-    const rel = url.pathname === "/" ? "viewer/index.html" : decodeURIComponent(url.pathname.slice(1));
-    const path = normalize(join(root, rel));
-    if (!path.startsWith(join(root, "viewer")) && !path.startsWith(join(root, "docs")) && !path.startsWith(replaysDir)) throw new Error("no");
+    const rel = url.pathname === "/" ? "viewer/index.html" : normalize(decodeURIComponent(url.pathname.slice(1)));
+    const publicFile = rel === "viewer/index.html" || files.includes(rel) || folders.some(dir => rel.startsWith(dir + sep));
+    const replay = loopback && /^replays\/(live\/)?[\w.-]+\.json$/.test(rel);
+    const path = publicFile || replay ? join(root, rel) : join(root, "dist", rel);
+    if (!publicFile && !replay && !path.startsWith(join(root, "dist") + sep)) throw new Error("no");
     const body = await readFile(path);
     res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
   } catch {
     res.writeHead(404).end("not found");
   }
-}).listen(port, () => console.log(`Replay viewer: http://localhost:${port}  (Ctrl+C to stop)`));
+}).listen(port, host, () => console.log(`Agents of the Empire: http://${host}:${port}  ·  Replays: /viewer/replays.html`));

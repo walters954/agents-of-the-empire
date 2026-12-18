@@ -1,0 +1,245 @@
+import { type PlayerId, RULES } from "../../src/rules.ts";
+import { type GameEvent, type GameState, type Action, other } from "../../src/sim.ts";
+import { FIELDS } from "../../src/arena/match.ts";
+import { prettyCode } from "../../src/arena/protocol.ts";
+import { $, esc, iconBtn, soundButton, dialog, modal, toast } from "./ui.ts";
+import { icon } from "./icons.ts";
+import { cliInvite, portrait } from "./lobby.ts";
+import { description, type Driver } from "./commander.ts";
+import { canGather, cellName, label, maxHp, readyUnits, type Piece } from "./tiles.ts";
+import type { Session } from "./session.ts";
+import { pieceArt } from "./board.ts";
+
+export function frame(s: Session) {
+  document.body.dataset.scene = "battle";
+  $("#chrome").innerHTML = `<div class="tools">${iconBtn("match-menu","menu","Menu",true)}
+    ${s.room ? `<button id="room-code" class="chip" title="Room details">${prettyCode(s.room.code)}</button>` : ""}</div>
+    <div class="battle-title"><h1>${FIELDS[s.options.field].name}</h1><p id="round"></p></div>
+    <div class="tools">
+      ${iconBtn("guide","book","How to play")}${soundButton()}${iconBtn("settings","settings","Settings")}
+    </div>`;
+  $("#stage").innerHTML = `<div class="arena">
+    <div id="teams"></div>
+    <div id="dispatch" class="inset"></div>
+    <div class="map-frame">
+      <div class="map-wrap">
+        <canvas id="field" aria-hidden="true"></canvas><div id="tiles" role="group" aria-label="Battlefield. Use arrow keys to move, Enter to choose."></div>
+        <span id="tile-tip" hidden></span>
+        <div id="announcement" aria-hidden="true"></div>
+        <div id="cover" hidden></div>
+      </div>
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <div class="inset" id="combat-log"></div>
+    <div class="inset" id="command"></div>
+    <div id="connection" hidden role="status"></div>
+  </div>`;
+}
+export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId, finished: boolean, watching: boolean) {
+  $("#teams").innerHTML = (["A","B"] as const).map(p => {
+    const hp = game.buildings.find(b => b.owner===p && b.kind==="hq")?.hp ?? 0;
+    const units = game.units.filter(u => u.owner===p);
+    const workers = units.filter(u => u.kind === "worker").length;
+    const enemy = me !== p && !finished && !watching;
+    const role = s.mode === "pass" ? "Player " + (p === "A" ? 1 : 2) : me === p ? "You" : s.room ? "Opponent" :
+      s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : "AI model";
+    return `<div class="inset team ${p} ${p===actor && !finished ? "turn" : ""}">
+      <div class="team-inner">${portrait(p)}<div class="team-name"><span>${esc(role)}</span>
+        <h3 title="${esc(s.names[p])}">${esc(s.names[p])}</h3>
+        <div class="life"><span>HQ</span><div class="hp-track"><div style="width:${hp / RULES.buildings.hq.hp *100}%"></div></div>${hp}</div>
+      </div></div>
+      <div class="team-meta">${enemy ? "In sight" : watching ? `${game.players[p].ore} ore` : "Forces"} <span>${workers} worker${workers === 1 ? "" : "s"}</span> <span>${units.length-workers} soldier${units.length-workers === 1 ? "" : "s"}</span></div>
+    </div>`;
+  }).join("");
+}
+
+export function status(s: Session, state: GameState, me: PlayerId, headline: string, waiting: boolean) {
+  const { ore, cp } = state.players[me];
+  $("#round").textContent = `Round ${state.turn} / ${s.options.rounds}`;
+  $("#dispatch").innerHTML = `<div class="turn-mark ${me} ${waiting ? "waiting" : ""}" role="status">
+      <i></i><h3>${esc(headline)}</h3></div>
+    <div class="stockpile">
+      <span title="Ore for building and training" class="ore-count">${icon("ore",21)} <b>${ore}</b> <span>ore</span></span>
+      <span title="Command points for issuing orders">${icon("bolt",17)} <b>${cp}/3</b> <span>CP</span></span>
+    </div>`;
+}
+
+export function unitLabel(id: string): string {
+  const kind = id.match(/^[AB](hq|bk|w|s)/)?.[1] ?? "";
+  return ({ hq: "HQ", bk: "Barracks", w: "Worker", s: "Soldier" } as Record<string,string>)[kind] ?? "Unit";
+}
+
+export function eventLine(e: GameEvent) {
+  const parts = e.text.split(" ");
+  let summary = "";
+  switch (parts[1]) {
+    case "moved": {
+      const match = e.text.match(/-> \((\d+),(\d+)\)/);
+      summary = match ? `${unitLabel(parts[0])} moved to ${cellName({x:Number(match[1]),y:Number(match[2])})}` :
+        `${unitLabel(parts[0])} left sight`;
+      break;
+    }
+    case "trained": summary = `Trained a ${parts[2]}`; break;
+    case "gathered": summary = `Gathered ${parts[2]} ore`; break;
+    case "built": summary = "Built a barracks"; break;
+    case "hit": summary = e.text.includes("destroyed") ? `Destroyed enemy ${unitLabel(parts[2])}` :
+      `${unitLabel(parts[0])} hit ${unitLabel(parts[2])} for ${parts[4]}`; break;
+    default: summary = e.text;
+  }
+  return `<li class="${e.player}"><span>R${e.turn}</span><i></i>${esc(summary)}</li>`;
+}
+
+export function battleLog(events: GameEvent[], thought: string) {
+  const el = $("#combat-log");
+  const latest = events.slice(-7).reverse();
+  el.innerHTML = `<button id="all-log">${icon("scroll",22)} Battle log ${icon("right",12)}</button>
+    <div class="log-fade">
+      ${thought ? `<p class="report">${esc(thought)}</p>` : ""}
+      ${latest.length ? `<ol>${latest.map(eventLine).join("")}</ol>` : `<p class="fine">The armies have arrived. Gather ore and train workers to get started.</p>`}
+    </div>`;
+  $("#all-log").onclick = () => {
+    dialog("Battle log", `<div class="events">
+      <p class="fine">Your latest visible events, newest first.</p>
+      ${thought ? `<p class="report">${esc(thought)}</p>` : ""}
+      <ol>${events.slice().reverse().map(eventLine).join("") || '<li>The field is quiet.</li>'}</ol>
+    </div>`);
+  };
+}
+
+const ability = (id: string, text: string, cost: number, disabled: boolean) =>
+  `<button class="ability" id="${id}" ${disabled ? "disabled" : ""}>${text}<span>${icon("ore",18)}${cost < 0 ? "+" : ""}${Math.abs(cost)}</span></button>`;
+
+export function selection(s: GameState, me: PlayerId, selected: Piece | undefined, legal: Map<number,Action>, building: boolean, hint: string) {
+  const ore = s.players[me].ore;
+  const remaining = readyUnits(s,me).length;
+  const u = selected;
+  let controls = "";
+  if (s.winner) hint = "The enemy HQ has fallen. End your turn to secure victory.";
+  else if (u) {
+    if (u.owner !== me) hint = "Enemy " + label[u.kind].toLowerCase() + ". Move next to it to attack.";
+    else if (u.acted) hint = "Already acted. Select another piece or end your turn.";
+    else if (u.kind === "hq" || u.kind === "barracks") {
+      const kind = u.kind === "hq" ? "worker" : "soldier";
+      const cost = RULES.units[kind].cost;
+      controls = ability("train", `Train ${kind}`, cost, ore < cost);
+      hint = ore < cost ? `Gather ${cost-ore} more ore to train a ${kind}.` : `Your new ${kind} can act next turn.`;
+    } else if (u.kind === "worker") {
+      const node = canGather(s,u);
+      controls = building ? `<button class="ability" id="cancel-build">Cancel building ${icon("close", 12)}</button>` :
+        ability("gather", "Gather", -(node ? Math.min(node.amount, RULES.gatherAmount) : RULES.gatherAmount), !node) +
+        ability("build","Build barracks",RULES.buildings.barracks.cost, ore < RULES.buildings.barracks.cost);
+      hint = building ? "Select a gold tile next to your worker." : node ?
+        "Gather ore or move to a dotted tile." : "Move beside ore to gather next turn.";
+    } else hint = "Move up to two tiles or attack a neighboring enemy.";
+    if ([...legal.values()].some(a => a.type === "attack")) hint = "Select a red target to attack. This uses your unit’s action.";
+  } else if (!hint) hint = remaining > 0 ? "Choose a marked unit or building." : "Your units have acted. Review your moves or end your turn.";
+  const header = u && !s.winner ? `<div class="piece-summary">
+    <canvas width="120" height="120" id="piece-icon" aria-hidden="true"></canvas>
+    <div><h3>${label[u.kind]} <small>${cellName(u)}</small></h3>
+    <p>${u.hp}/${maxHp(u)} HP${u.kind === "worker" || u.kind === "soldier" ? ` · ${RULES.units[u.kind].atk} ATK` : ""}</p></div></div>` :
+    `<h3>${s.winner ? "HQ destroyed" : "Your orders"}</h3>`;
+  $("#selection").innerHTML = `<div class="select-head">${header}
+    ${!s.winner ? `<button id="cycle" class="chip" ${remaining ? "" : "disabled"} title="Select next ready unit (N)">${remaining} ready ${icon("right",11)}</button>` : ""}</div>
+    <div class="ability-list">${controls}</div><p class="tip">${esc(hint)}</p>`;
+  if (u && $("#piece-icon")) pieceArt($("#piece-icon"),u);
+}
+
+export function directPanel(actions: number, done: boolean) {
+  return `<div id="selection"></div>
+    <div class="commit">
+      ${actions ? `<div class="planned">${icon("check",15)} ${actions} order${actions === 1 ? "" : "s"} planned</div>` : ""}
+      <div class="support">
+        <button class="btn small" id="undo" ${actions ? "" : "disabled"} title="Undo last order (U)">${icon("undo")} Undo</button>
+        <button class="btn small" id="assist" ${done ? "disabled" : ""} title="Let a free commander plan unused actions">${icon("sparkle")} Auto-fill</button>
+      </div>
+      <button id="end" class="btn gold full">${done ? "Claim victory" : "End turn"} ${icon("right",16)}</button>
+    </div>`;
+}
+
+export function driveBar(d: Driver, enabled: boolean) {
+  return `<button class="driver" id="switch" ${enabled ? "" : "disabled"} title="Change commander">
+    ${icon(d.mode === "Manual" ? "helm" : "sparkle", 23)}
+    <span>${d.mode === "Manual" ? "Manual" : esc(description(d))}</span>
+    <small>Change</small>${icon("settings", 15)}
+  </button>`;
+}
+
+export function automated(d: Driver, cp: number, auto: boolean, order: string, notice: string, watching: boolean) {
+  const model = d.mode === "AI model";
+  return `<div class="commander-orders">
+    <h3>Commander orders</h3>
+    <div class="order-options">${[["attack","Attack"],["defend","Defend"],[model ? "Regroup" : "auto",model ? "Regroup" : "Reset"]].map(([v,name]) =>
+      `<button class="chip" data-order="${v}" aria-pressed="${v === order}" ${cp ? "" : "disabled"}>${name}</button>`).join("")}
+    </div>${model ? `<input id="custom-order" aria-label="Order for your commander" placeholder="Or write an order…" maxlength="160" value="${esc(order)}" ${cp ? "" : "disabled"}>` : ""}
+    <p class="fine">${order ? "Queued · costs 1 CP" : "Optional · 1 CP per order"}</p>
+    ${model ? `<p class="fine cost-note">${d.provider === "shared" ? "Uses one shared request per turn." : "Your key will be charged each turn."}</p>` : ""}
+    ${watching ? `<p class="spectator fine">Spectator view · Both commanders still play through fog.</p>` : ""}
+    ${notice ? `<p class="tip">${esc(notice)}</p>` : ""}
+  </div>
+  <div class="commit">
+    <button id="run" class="btn full" ${auto ? "disabled" : ""}>Play one turn ${icon("right")}</button>
+    <button id="auto" class="btn gold full">${icon(auto ? "pause" : "play")} ${auto ? "Pause" : "Auto-play"}</button>
+  </div>`;
+}
+
+export function invitePanel(code: string, name: string) {
+  const url = `${location.origin}/#room=${code}`;
+  const local = ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+  const copy = async (value: string, button: HTMLElement) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      const before = button.innerHTML;
+      button.textContent = "Copied!";
+      window.setTimeout(() => button.innerHTML = before,1500);
+    } catch {
+      const input = $<HTMLInputElement>("#invite-fallback");
+      input.hidden = false; input.value = value; input.focus(); input.select();
+      toast("Select and copy the invitation.");
+    }
+  };
+  document.body.dataset.scene = "lobby";
+  $("#chrome").innerHTML = `${iconBtn("leave","back","Back",true)}<div class="tools">${soundButton()}${iconBtn("guide","book","How to play")}</div>`;
+  $("#stage").innerHTML = `<div class="panel lobby waiting-room">
+    <div class="title-row"><i></i><h2>Private room</h2><i></i></div>
+    <div class="versus">${portrait("A")}${icon("swords",34)}<div class="missing">?</div></div>
+    <h3>Waiting for an opponent<span class="ellipsis">…</span></h3>
+    <p class="fine">${esc(name)}, send your friend this code or an invite link.</p>
+    <button id="copy-code" title="Copy room code" aria-label="Copy room code">${prettyCode(code)} ${icon("copy",24)}</button>
+    <div class="invite-actions"><button id="copy-link" class="btn gold full">${icon("copy")} Copy invite link</button>
+    ${typeof navigator.share === "function" ? `<button id="share" class="btn" aria-label="Share invite" title="Share invite">${icon("share")}</button>` : ""}</div>
+    <input id="invite-fallback" aria-label="Invite to copy" readonly hidden>
+    <p class="fine">${local ? "Local server · open the link in a separate browser or tab on this computer." : "Keep this tab open. Your seat will reconnect here after a refresh."}</p>
+    <p id="room-connection" class="error" role="status" hidden></p>
+    ${cliInvite(code)}
+    <button class="text-link" id="abandon">Close room</button></div>`;
+  $("#copy-code").onclick = () => void copy(prettyCode(code),$("#copy-code"));
+  $("#copy-link").onclick = () => void copy(url,$("#copy-link"));
+  if ($("#share")) $("#share").onclick = () => navigator.share({title: "Agents of the Empire", url}).catch(() => {});
+}
+
+export function handover(p: PlayerId, name: string, fn: () => void) {
+  const el = $("#stage");
+  el.innerHTML = `<section class="panel lobby handover ${p}">${portrait(p)}<h2>Pass to ${esc(name)}</h2>
+    <p class="fine">Your opponent’s view is hidden. Continue when you’re ready.</p>
+    <button class="btn gold full" id="reveal">Show my army ${icon("right")}</button></section>`;
+  document.body.dataset.scene = "lobby";
+  $("#chrome").innerHTML = "";
+  $("#reveal").onclick = fn;
+}
+
+export function matchMenu(s: Session, me: PlayerId, resign: () => void, changeOpponent: () => void, watching?: boolean) {
+  dialog("Battle menu", `<p>${esc(s.names[me])} vs ${esc(s.names[other(me)])}</p>
+    <div class="menu-stack">
+    <button class="btn gold" id="resume-game">Return to battle</button>
+    <button class="btn" id="open-guide">How to play</button>
+    ${watching === undefined ? "" : `<button class="btn" id="watch">${watching ? "Show fog of war" : "Watch both armies"}</button>`}
+    ${s.mode === "solo" ? `<button class="btn" id="opponent">Change opponent</button>` : ""}
+    <button class="btn" id="menu-home">Save &amp; exit</button>
+    <button class="text-link" id="resign">Resign match</button>
+    </div><p class="fine">${s.room ? "Return in this tab within 24 hours. The other player can keep playing their turn." :
+      "Save & exit keeps completed turns in this tab. Reconnect any AI models when you return."}</p>`);
+  $("#resume-game").onclick = () => modal.close();
+  $("#menu-home").onclick = () => { modal.close(); location.hash = ""; };
+  $("#resign").onclick = resign;
+  if ($("#opponent")) $("#opponent").onclick = changeOpponent;
+}

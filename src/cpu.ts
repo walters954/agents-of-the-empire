@@ -5,15 +5,14 @@
 // Three levels:
 //   easy    three workers, sends soldiers in pairs, trains slowly and slips up now and then
 //   medium  four workers, one barracks, attacks once it has a group of three
-//   hard    medium's timing plus a second barracks, workers spread over the safe ore, HQ defence,
-//           focused fire, and once it attacks it keeps going instead of pulling back
+//   hard    attacks in pairs, times charges around the initiative swap,
+//           spreads workers over safe ore and defends the HQ
 //
 // Small choices (ties, which build site to try) use a seeded random number, so different seeds
 // give different games while any one match still replays exactly.
 
 import { RULES } from "./rules.ts";
 import { dist, type Pos, type Unit, type Building } from "./sim.ts";
-import type { View } from "./observe.ts";
 import type { Commander, CommanderConfig, TurnContext, TurnRecord } from "./commanders.ts";
 
 export type CpuLevel = "easy" | "medium" | "hard";
@@ -21,7 +20,7 @@ export type CpuLevel = "easy" | "medium" | "hard";
 export const CPU_LEVELS: Record<CpuLevel, { title: string; summary: string }> = {
   easy: { title: "Easy", summary: "Three workers, sends soldiers in pairs, trains slowly and slips up now and then." },
   medium: { title: "Medium", summary: "Four workers, one barracks, attacks once it has a group of three." },
-  hard: { title: "Hard", summary: "Medium's timing plus two barracks, workers spread over the safe ore, HQ defence, focused fire, and it keeps an attack going." },
+  hard: { title: "Hard", summary: "Opens with a pair of soldiers, plans for consecutive turns, spreads workers over safe ore and guards the HQ." },
 };
 
 interface Tuning {
@@ -41,7 +40,7 @@ interface Tuning {
 const TUNING: Record<CpuLevel, Tuning> = {
   easy: { workers: 3, barracks: 1, barracksAt: 15, attackWith: 2, slip: 0.15, focusFire: false, defendHq: false, spreadWorkers: false },
   medium: { workers: 4, barracks: 1, barracksAt: 15, attackWith: 3, slip: 0, focusFire: true, defendHq: false, spreadWorkers: false },
-  hard: { workers: 4, barracks: 2, barracksAt: 15, attackWith: 3, slip: 0, focusFire: true, defendHq: true, spreadWorkers: true },
+  hard: { workers: 4, barracks: 2, barracksAt: 15, attackWith: 2, slip: 0, focusFire: true, defendHq: true, spreadWorkers: true },
 };
 
 /** Small seeded random number generator (mulberry32). */
@@ -68,13 +67,21 @@ export class CpuCommander implements Commander {
 
   constructor(private cfg: CommanderConfig) {
     this.level = cfg.level ?? "medium";
-    if (!(this.level in TUNING)) throw new Error(`Unknown computer level "${this.level}". Pick easy, medium or hard.`);
+    if (!Object.hasOwn(TUNING,this.level)) throw new Error(`Unknown computer level "${this.level}". Pick easy, medium or hard.`);
     this.label = `${cfg.name} [cpu:${this.level}]`;
   }
 
   async takeTurn(ctx: TurnContext): Promise<TurnRecord> {
     const v = ctx.view;
-    const t = TUNING[this.level];
+    const t = { ...TUNING[this.level] };
+    // The free commander follows the same doctrines as the prompt presets.
+    // Its behaviour is explicit. It never pretends to interpret free text.
+    switch (this.cfg.preset) {
+      case "reckless": Object.assign(t, { workers: 2, attackWith: 1, barracks: 1 }); break;
+      case "cautious": Object.assign(t, { defendHq: true, attackWith: 4 }); break;
+      case "economist": Object.assign(t, { workers: 5, attackWith: 5, barracks: 2 }); break;
+      case "flanker": Object.assign(t, { attackWith: 2, focusFire: true }); break;
+    }
     const rand = seeded((this.cfg.seed ?? 0) * 7919 + v.turn * 31 + (v.player === "A" ? 0 : 1));
     const rec: TurnRecord = { thoughts: [], actions: [] };
     /** Runs a tool and logs it. With `quiet`, a failed try is left out of the log (used when probing build sites). */
@@ -107,11 +114,12 @@ export class CpuCommander implements Commander {
     const barracks = v.myBuildings.filter((b) => b.kind === "barracks");
     const enemies: (Unit | Building)[] = [...v.enemyUnits, ...v.enemyBuildings];
     const enemySoldiers = v.enemyUnits.filter((u) => u.kind === "soldier");
-    const center: Pos = { x: Math.floor(RULES.width / 2), y: Math.floor(RULES.height / 2) };
+    const offset = v.player === "B" ? 1 : 0;
+    const center: Pos = { x: Math.floor(RULES.width / 2)-offset, y: Math.floor(RULES.height / 2)-offset };
     let ore = v.ore;
 
     // Human orders: the computer follows the simple ones, and keeps following the last one it got.
-    if (v.orders.length) this.standingOrder = v.orders.join(" ").toLowerCase();
+    if (v.orders.length) this.standingOrder = v.orders[0] === "auto" ? "" : v.orders.join(" ").toLowerCase();
     const order = this.standingOrder;
     const orderAttack = /attack|rush|all in|charge|push/.test(order);
     const orderHold = /hold|defend|guard|back/.test(order) && !orderAttack;
@@ -146,7 +154,7 @@ export class CpuCommander implements Commander {
     for (const w of workers) {
       if (used.has(w.id)) continue;
       if (t.slip && rand() < t.slip) continue;
-      const adjacentEnemy = enemies.find((e) => dist(e, w) <= 1 && e.owner !== v.player);
+      const adjacentEnemy = enemies.find((e) => e.hp > 0 && dist(e, w) <= 1 && e.owner !== v.player);
       if (t.defendHq && hq && adjacentEnemy && "acted" in adjacentEnemy && dist(adjacentEnemy, hq) <= 3 && act("attack", { unit_id: w.id, target_id: adjacentEnemy.id }, true)) continue;
       if (!nodes.length) {
         // Ore is gone: workers join the fight.
@@ -154,15 +162,18 @@ export class CpuCommander implements Commander {
         else moveToward(w, v.enemyHqLastKnown);
         continue;
       }
-      const ranked = [...nodes].sort((a, b) => {
-        const crowd = (n: { id: string }) => (t.spreadWorkers ? (assigned.get(n.id) ?? 0) * 3 : 0);
-        const exposed = (n: Pos) => (t.spreadWorkers && hq && dist(n, hq) > 4 ? 6 : 0);
-        return dist(a, w) + crowd(a) + exposed(a) - (dist(b, w) + crowd(b) + exposed(b)) || rand() - 0.5;
-      });
+      // Use one tie-break per node. Drawing random numbers in a sort
+      // comparator produces engine-dependent results.
+      const ranked = nodes.map(node => {
+        const crowd = t.spreadWorkers ? (assigned.get(node.id) ?? 0) * 2 : 0;
+        const exposed = t.spreadWorkers && hq && dist(node, hq) > 4 ? 4 : 0;
+        return { node, rank: dist(node,w) + crowd + exposed + rand() * .5 };
+      }).sort((a,b)=>a.rank-b.rank).map(n=>n.node);
       const node = ranked[0];
       assigned.set(node.id, (assigned.get(node.id) ?? 0) + 1);
       // The view can show ore that has just run out, so if gathering fails, head for the next node.
-      if (dist(node, w) <= 1 && act("gather", { unit_id: w.id }, true)) continue;
+      const canMineHere = dist(node,w) <= 1 || (t.spreadWorkers && nodes.some(n=>dist(n,w)<=1));
+      if (canMineHere && act("gather", { unit_id: w.id }, true)) continue;
       moveToward(w, ranked.find((n) => dist(n, w) > 1) ?? node);
     }
 
@@ -171,9 +182,9 @@ export class CpuCommander implements Commander {
     const dmg = RULES.units.soldier.atk;
     const threats = hq ? v.enemyUnits.filter((e) => dist(e, hq) <= 3) : [];
     const groupSize = t.attackWith || Math.min(4, Math.max(3, enemySoldiers.length + 1));
-    const lateGame = v.turn > RULES.maxTurns * 0.6;
+    const lateGame = v.turn > (ctx.maxTurns ?? RULES.maxTurns) * 0.6;
     if (allSoldiers.length >= groupSize || (this.level === "hard" && lateGame && allSoldiers.length >= 2)) this.committed = true;
-    if (allSoldiers.length <= 1) this.committed = false;
+    if (allSoldiers.length <= 1 && allSoldiers.length < groupSize) this.committed = false;
     const attacking = orderAttack || (!orderHold && this.committed);
     const rally: Pos = hq ? { x: Math.round((hq.x + center.x) / 2), y: Math.round((hq.y + center.y) / 2) } : center;
     let decision = "";
@@ -198,6 +209,15 @@ export class CpuCommander implements Commander {
         // Every soldier goes for the same raider (the one closest to the HQ), so they fight together.
         goal = threats.sort((a, b) => dist(a, hq!) - dist(b, hq!))[0];
         decision = `defending the HQ from ${threats.length} enemy unit${threats.length > 1 ? "s" : ""}`;
+      } else if (attacking && this.cfg.preset === "flanker" && !orderAttack) {
+        const raiderTarget = v.enemyUnits.filter(u => u.kind === "worker" && (hpLeft.get(u.id) ?? 0) > 0)
+          .sort((a, b) => dist(a, s) - dist(b, s))[0];
+        const wayPoint = { x: v.enemyHqLastKnown.x, y: hq?.y ?? s.y };
+        goal = raiderTarget ?? (Math.abs(s.x - wayPoint.x) > 1 ? wayPoint : v.enemyHqLastKnown);
+        decision ||= "raiding the flank to cut off ore";
+      } else if (attacking && this.cfg.preset === "cautious" && !orderAttack && hq && allSoldiers.indexOf(s) < 2) {
+        goal = hq;
+        decision ||= "keeping a guard at the HQ";
       } else if (attacking) {
         const live = enemies.filter((e) => (hpLeft.get(e.id) ?? 0) > 0);
         goal = live.sort((a, b) => dist(a, s) - dist(b, s))[0] ?? v.enemyHqLastKnown;
@@ -211,6 +231,11 @@ export class CpuCommander implements Commander {
       }
       const waiting = goal === rally || goal === hq;
       if (waiting && dist(goal, s) <= 1) continue; // already there: hold position
+      // Moving first means the opponent acts twice before we respond.
+      // Stay outside melee until the initiative flips, unless ordered in.
+      const goesFirst = (v.turn % 2 === 1) === (v.player === "A");
+      if (this.level === "hard" && !orderAttack && !waiting && goesFirst &&
+          enemySoldiers.some(e => e.hp > 0 && dist(s, e) <= 3)) continue;
       moveToward(s, goal);
     }
 

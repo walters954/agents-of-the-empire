@@ -61,6 +61,8 @@ export function describeSeat(cfg: CommanderConfig): { type: "ai" | "computer" | 
       return { type: "ai", text: `Claude Code${cfg.model ? ` (${cfg.model})` : ""}` };
     case "codex-cli":
       return { type: "ai", text: `Codex${cfg.model ? ` (${cfg.model})` : ""}` };
+    case "compatible":
+      return { type: "ai", text: `Compatible API (${cfg.model || process.env.COMMANDER_MODEL || "personal model"})` };
     case "anthropic":
       return { type: "ai", text: `Anthropic API (${cfg.model ?? "claude-sonnet-5-5"})` };
     case "gateway":
@@ -135,10 +137,12 @@ export async function runMatch(cfg: MatchConfig, opts: MatchOptions = {}) {
       if (players[p].backend.endsWith("-cli")) say(`... round ${s.turn}, ${p} (${commanders[p].label}) is thinking`);
       const view = buildView(s, p, lastSeen[p], orders);
       lastSeen[p] = s.events.length;
-      const observation = renderObservation(s, view);
+      const observation = renderObservation(s, view, maxTurns);
       const record = await commanders[p].takeTurn({
         observation,
         view,
+        maxTurns,
+        walls: s.walls,
         act: (tool, input) => {
           const a = toAction(tool, input);
           if (!a) return `error: unknown tool ${tool}`;

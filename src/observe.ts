@@ -76,9 +76,9 @@ export function renderMap(s: GameState, p: PlayerId, all = false): string {
 const fmt = (o: { id: string; x: number; y: number; hp?: number; kind?: string; acted?: boolean }) =>
   `${o.id} ${o.kind ?? ""} at (${o.x},${o.y})${o.hp !== undefined ? ` hp ${o.hp}` : ""}`.replace("  ", " ");
 
-export function renderObservation(s: GameState, v: View): string {
+export function renderObservation(s: GameState, v: View, maxTurns: number = RULES.maxTurns): string {
   const lines: string[] = [];
-  lines.push(`TURN ${v.turn} of ${RULES.maxTurns}. You are player ${v.player}. Ore: ${v.ore}. Command points: ${v.cp}/${RULES.cpMax}.`);
+  lines.push(`TURN ${v.turn} of ${maxTurns}. You are player ${v.player}. Ore: ${v.ore}. Command points: ${v.cp}/${RULES.cpMax}.`);
   lines.push("");
   lines.push("MAP (x across, y down). Uppercase = yours, lowercase = enemy.");
   lines.push("H hq, K barracks, W worker, S soldier, * ore, # wall, . visible, : fog (enemies may hide there)");

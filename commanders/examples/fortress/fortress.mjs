@@ -61,9 +61,10 @@ while (true) {
     }
   }
 
-  // 1. Anyone next to an enemy hits it, weakest first.
+  // 1. Focus on the HQ when in reach. Otherwise finish the weakest foe.
   for (const u of v.myUnits) {
-    const target = enemies.filter((e) => !dead.has(e.id) && dist(u, e) <= 1).sort((a, b) => a.hp - b.hp)[0];
+    const target = enemies.filter((e) => !dead.has(e.id) && dist(u, e) <= 1)
+      .sort((a, b) => Number(b.kind === "hq") - Number(a.kind === "hq") || a.hp - b.hp)[0];
     if (!target) continue;
     const r = await act("attack", { unit_id: u.id, target_id: target.id });
     if (r.includes("destroyed")) dead.add(target.id);
@@ -104,7 +105,7 @@ while (true) {
   for (const s of soldiers) {
     if (used.has(s.id)) continue;
     const near = nearest(s, enemies.filter((e) => !dead.has(e.id) && dist(s, e) <= 3));
-    const goal = near ?? (marching ? target : hq);
+    const goal = marching && dist(s, target) <= 3 ? target : near ?? (marching ? target : hq);
     if (goal && dist(s, goal) > 1) await walk(s, goal);
   }
 

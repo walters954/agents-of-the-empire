@@ -10,7 +10,7 @@ export interface CommanderCard extends CommanderConfig {
   description?: string;
 }
 
-const BACKENDS = ["cpu", "mock", "anthropic", "gateway", "claude-cli", "codex-cli", "agent"];
+const BACKENDS = ["cpu", "mock", "anthropic", "compatible", "gateway", "claude-cli", "codex-cli", "agent"];
 
 /** Reads and checks a card. An agent's command runs in the card's own folder. */
 export function loadCard(path: string): CommanderCard {
@@ -24,7 +24,7 @@ export function loadCard(path: string): CommanderCard {
   if (!card.name || typeof card.name !== "string") problems.push(`"name" is required`);
   if (!BACKENDS.includes(card.backend)) problems.push(`"backend" must be one of ${BACKENDS.join(", ")}`);
   if (card.backend === "agent" && (!Array.isArray(card.command) || !card.command.length)) problems.push(`an agent card needs "command", e.g. ["node", "agent.mjs"]`);
-  if (["anthropic", "gateway", "claude-cli", "codex-cli"].includes(card.backend) && !card.prompt && !card.preset) problems.push(`an AI card needs a "prompt" (or a "preset")`);
+  if (["anthropic", "compatible", "gateway", "claude-cli", "codex-cli"].includes(card.backend) && !card.prompt && !card.preset) problems.push(`an AI card needs a "prompt" (or a "preset")`);
   if (problems.length) throw new Error(`Commander card ${path}: ${problems.join("; ")}`);
   card.prompt ??= "";
   if (card.backend === "agent") card.cwd = resolve(dirname(path), card.cwd ?? ".");

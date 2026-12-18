@@ -60,16 +60,17 @@ export type Action =
 
 export const other = (p: PlayerId): PlayerId => (p === "A" ? "B" : "A");
 export const dist = (a: Pos, b: Pos) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // Chebyshev
-const inBounds = (p: Pos) => p.x >= 0 && p.y >= 0 && p.x < RULES.width && p.y < RULES.height;
+const inBounds = (p: Pos) => Number.isInteger(p.x) && Number.isInteger(p.y) &&
+  p.x >= 0 && p.y >= 0 && p.x < RULES.width && p.y < RULES.height;
 const posStr = (p: Pos) => `(${p.x},${p.y})`;
 
-export function newGame(): GameState {
+export function newGame(map: typeof MAP = MAP): GameState {
   const s: GameState = {
     turn: 1,
     units: [],
     buildings: [],
-    ore: MAP.ore.map((o, i) => ({ id: `ore${i + 1}`, ...o })),
-    walls: MAP.walls.map((w) => ({ ...w })),
+    ore: map.ore.map((o, i) => ({ id: `ore${i + 1}`, ...o })),
+    walls: map.walls.map((w) => ({ ...w })),
     players: {
       A: { ore: RULES.startOre, cp: 0, plan: "" },
       B: { ore: RULES.startOre, cp: 0, plan: "" },
@@ -80,8 +81,8 @@ export function newGame(): GameState {
     nextId: 1,
   };
   for (const p of ["A", "B"] as PlayerId[]) {
-    addBuilding(s, p, "hq", MAP.hq[p]);
-    for (const w of MAP.workers[p]) addUnit(s, p, "worker", w);
+    addBuilding(s, p, "hq", map.hq[p]);
+    for (const w of map.workers[p]) addUnit(s, p, "worker", w);
   }
   return s;
 }
@@ -136,7 +137,9 @@ export function startTurn(s: GameState, p: PlayerId) {
 }
 
 /** Breadth-first path that avoids blocked tiles. Returns tiles after `from`. */
-function path(s: GameState, from: Pos, to: Pos): Pos[] | null {
+export function path(s: GameState, from: Pos & { owner?: PlayerId }, to: Pos): Pos[] | null {
+  // Mirror tied routes and deployment sites for the opposite corner.
+  const direction = from.owner === "B" ? -1 : 1;
   const key = (p: Pos) => `${p.x},${p.y}`;
   const prev = new Map<string, string | null>([[key(from), null]]);
   const queue: Pos[] = [from];
@@ -152,7 +155,7 @@ function path(s: GameState, from: Pos, to: Pos): Pos[] | null {
       break;
     }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const n = { x: cur.x + dx, y: cur.y + dy };
+      const n = { x: cur.x + dx * direction, y: cur.y + dy * direction };
       if (!inBounds(n) || prev.has(key(n))) continue;
       const isGoal = n.x === to.x && n.y === to.y;
       if (!isGoal && occupant(s, n)) continue;
@@ -172,9 +175,10 @@ function path(s: GameState, from: Pos, to: Pos): Pos[] | null {
   return out;
 }
 
-function findFreeAdjacent(s: GameState, at: Pos): Pos | null {
+function findFreeAdjacent(s: GameState, at: Building): Pos | null {
+  const direction = at.owner === "B" ? -1 : 1;
   for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
-    const q = { x: at.x + dx, y: at.y + dy };
+    const q = { x: at.x + dx * direction, y: at.y + dy * direction };
     if (inBounds(q) && !occupant(s, q)) return q;
   }
   return null;

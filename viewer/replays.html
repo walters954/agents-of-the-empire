@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d1230">
+  <title>Replays · Agents of the Empire</title>
+  <link rel="icon" href="/viewer/assets/emblem.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/viewer/replays.css">
+</head>
+<body data-scene="replay">
+  <div id="shade"></div>
+  <header>
+    <a class="tool labelled" href="/" aria-label="Main menu"><span aria-hidden="true">‹</span> Menu</a>
+    <h1>Replays</h1>
+    <select id="file" aria-label="Choose a match"><option>Loading matches…</option></select>
+  </header>
+  <main>
+    <div class="library">
+      <section class="inset">
+        <div class="between"><h2 id="title">Match</h2><span id="live">LIVE</span></div>
+        <div id="who"></div>
+        <div class="muted" id="score"></div>
+      </section>
+      <section class="inset settings">
+        <h2>Playback</h2>
+        <label>View
+          <select id="pov" title="A commander sees the battlefield through fog and steps through their own turns.">
+            <option value="">Spectator</option><option value="A">Commander A</option><option value="B">Commander B</option>
+          </select>
+        </label>
+        <label>Board
+          <select id="style"><option value="pixel">Pixel art</option><option value="vector">Smooth</option><option value="tabletop">Tabletop</option><option value="classic">Classic</option></select>
+        </label>
+        <label>Animations <input type="checkbox" id="anim"></label>
+        <label>Sound effects <input type="checkbox" id="sound"></label>
+        <label id="follow-label" hidden>Follow live matches <input type="checkbox" id="follow"></label>
+      </section>
+      <section class="inset" id="live-list" hidden>
+        <h2>Live matches</h2>
+        <div id="nowplaying"></div>
+      </section>
+      <p class="muted" id="save-note">Your last 12 matches are saved in this browser.</p>
+    </div>
+    <div class="theater">
+      <div id="stage">
+        <canvas id="board" width="600" height="600" role="img" aria-label="Replay battlefield"></canvas>
+        <div id="announce"></div>
+        <div id="intro" class="overlay"></div>
+        <div id="endscreen" class="overlay"></div>
+      </div>
+      <section class="inset player">
+        <div class="between"><h2 id="current">Round 1</h2><span id="pos"></span></div>
+        <div class="scrubber">
+          <div id="timeline" aria-hidden="true"></div>
+          <input id="slider" type="range" min="0" value="0" aria-label="Turn in replay">
+        </div>
+        <div class="transport">
+          <button class="btn small" id="prev" title="Previous (←)" aria-label="Previous turn">‹</button>
+          <button class="btn small gold" id="play" title="Play or pause (Space)">Play</button>
+          <button class="btn small" id="next" title="Next (→)" aria-label="Next turn">›</button>
+          <select id="speed" aria-label="Playback speed">
+            <option value="1200">0.5×</option><option value="600" selected>1×</option><option value="300">2×</option><option value="150">4×</option>
+          </select>
+        </div>
+      </section>
+      <div class="keys"><kbd>←</kbd> <kbd>→</kbd> Step &nbsp; <kbd>Space</kbd> Play &nbsp; <kbd>Home</kbd> <kbd>End</kbd> Jump &nbsp; <kbd>Esc</kbd> Close</div>
+    </div>
+    <div class="side">
+      <section class="inset"><h2>Key moments</h2><div id="moments" class="feed"></div></section>
+      <section class="inset">
+        <div class="between"><h2>Battle log</h2><label class="routine"><input type="checkbox" id="routine"> All events</label></div>
+        <div id="feed" class="feed"></div>
+      </section>
+      <details class="inset" id="inspect"><summary>Turn details</summary><div id="turn"></div></details>
+      <details class="inset" id="prompt-box" hidden><summary>Prompts</summary><div id="prompts"></div></details>
+      <details class="inset"><summary>Field guide</summary><div id="legend"></div>
+        <a href="/docs/style-options.html" class="text-link" target="_blank" rel="noopener">Compare board styles ↗</a>
+      </details>
+    </div>
+  </main>
+  <script type="module" src="/viewer/replays.js"></script>
+</body>
+</html>

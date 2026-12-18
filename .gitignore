@@ -2,4 +2,11 @@ node_modules/
 replays/
 results/
 .env
+.env.*
+!.env.example
+.vercel/
+dist/
+playwright-report/
+test-results/
+.DS_Store
 pricing.local.json

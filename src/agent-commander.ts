@@ -64,7 +64,8 @@ export class AgentCommander implements Commander {
     if (!this.helloSent) {
       this.helloSent = true;
       this.send({
-        type: "hello", protocol: PROTOCOL_VERSION, player: ctx.view.player, name: this.cfg.name, rules: RULES, walls: MAP.walls,
+        type: "hello", protocol: PROTOCOL_VERSION, player: ctx.view.player, name: this.cfg.name,
+        rules: { ...RULES, maxTurns: ctx.maxTurns ?? RULES.maxTurns }, walls: ctx.walls ?? MAP.walls,
         tools: TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema })),
         limits: { turnTimeoutMs: this.timeout(), maxActionsPerTurn: MAX_ACTIONS_PER_TURN },
       });

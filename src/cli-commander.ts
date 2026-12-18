@@ -8,56 +8,13 @@
 // needs an API key or AI Gateway.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TOOLS } from "./tools.ts";
+import { TURN_SCHEMA, extractJson, singleTurnSystem, recordAnswer, type TurnAnswer } from "./turn-format.ts";
+export { TURN_SCHEMA, extractJson } from "./turn-format.ts";
 import { withCost, codexDefaultModel, type Usage } from "./pricing.ts";
-import { RULES_PROMPT, type Commander, type CommanderConfig, type TurnContext, type TurnRecord } from "./commanders.ts";
-
-const TOOL_NAMES = TOOLS.map((t) => t.name).filter((n) => n !== "set_plan" && n !== "end_turn");
-const nullable = (type: string, description: string) => ({ type: [type, "null"], description });
-
-/** Flat action shape (every field required, unused ones null) so it works as a strict schema on both CLIs. */
-export const TURN_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["thoughts", "plan", "actions"],
-  properties: {
-    thoughts: { type: "string", description: "One or two sentences for spectators: what you are doing and why." },
-    plan: { type: "string", description: "Short note to yourself for next turn (under 300 characters)." },
-    actions: {
-      type: "array",
-      description: "Your tool calls for this turn, applied in order. At most one per unit and one per building.",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["tool", "unit_id", "building_id", "target_id", "unit_kind", "x", "y"],
-        properties: {
-          tool: { type: "string", enum: TOOL_NAMES },
-          unit_id: nullable("string", "move, gather, build_barracks, attack"),
-          building_id: nullable("string", "train"),
-          target_id: nullable("string", "attack"),
-          unit_kind: { type: ["string", "null"], enum: ["worker", "soldier", null], description: "train" },
-          x: nullable("integer", "move, build_barracks"),
-          y: nullable("integer", "move, build_barracks"),
-        },
-      },
-    },
-  },
-} as const;
-
-const toolDocs = TOOLS.filter((t) => TOOL_NAMES.includes(t.name))
-  .map((t) => `- ${t.name}(${Object.keys((t.input_schema as { properties: object }).properties).join(", ")}): ${t.description}`)
-  .join("\n");
-
-const CLI_INSTRUCTIONS = `ANSWER FORMAT
-You can't call tools directly in this mode. Reply with ONLY a JSON object matching the schema you were given:
-{"thoughts": "...", "plan": "...", "actions": [{"tool": "move", "unit_id": "Aw2", "building_id": null, "target_id": null, "unit_kind": null, "x": 3, "y": 2}, ...]}
-Fill only the fields a tool uses and set the rest to null. Actions run in order, and a bad action is skipped.
-
-TOOLS
-${toolDocs}`;
+import { type Commander, type CommanderConfig, type TurnContext, type TurnRecord } from "./commanders.ts";
 
 interface RunResult {
   code: number | null;
@@ -91,30 +48,6 @@ function run(bin: string, args: string[], input: string, cwd: string, timeoutMs:
   });
 }
 
-/** Pull the first JSON object out of text (handles ```json fences and chatter around it). */
-export function extractJson(text: string): unknown {
-  const t = text.trim();
-  try {
-    return JSON.parse(t);
-  } catch {}
-  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fenced) {
-    try {
-      return JSON.parse(fenced[1]);
-    } catch {}
-  }
-  const start = t.indexOf("{");
-  const end = t.lastIndexOf("}");
-  if (start >= 0 && end > start) return JSON.parse(t.slice(start, end + 1));
-  throw new Error("no JSON in output");
-}
-
-interface TurnAnswer {
-  thoughts?: string;
-  plan?: string;
-  actions?: Array<Record<string, unknown>>;
-}
-
 export class CliCommander implements Commander {
   label: string;
   private dir: string;
@@ -134,11 +67,13 @@ export class CliCommander implements Commander {
     this.label = `${cfg.name} [${kind}:${cfg.model ?? (this.model ? `${this.model} (default)` : "default model")}]`;
   }
 
-  private system() {
-    return `${RULES_PROMPT}\n\n${CLI_INSTRUCTIONS}\n\nYOUR PERSONALITY AND MISSION (from your human player):\n${this.cfg.prompt}`;
+  close() {
+    // Only remove our generated files, never a player-supplied working folder.
+    rmSync(this.dir, { recursive: true, force: true });
   }
 
-  private async ask(observation: string): Promise<{ answer?: TurnAnswer; error?: string; usage?: Usage }> {
+  private async ask(observation: string, rounds?: number): Promise<{ answer?: TurnAnswer; error?: string; usage?: Usage }> {
+    const system = singleTurnSystem(this.cfg.prompt, rounds);
     let r: RunResult;
     let codexUsage: Usage | undefined;
     if (this.cfg.backend === "claude-cli") {
@@ -146,7 +81,7 @@ export class CliCommander implements Commander {
         "-p",
         "--output-format", "json",
         "--json-schema", JSON.stringify(TURN_SCHEMA),
-        "--system-prompt", this.system(),
+        "--system-prompt", system,
         "--tools", "", // no file, shell or web tools: the game is the only thing it can act on
         "--strict-mcp-config", // and no MCP servers
         "--no-session-persistence",
@@ -161,14 +96,17 @@ export class CliCommander implements Commander {
         "exec",
         "--skip-git-repo-check",
         "--ephemeral",
+        "--ignore-user-config",
+        "--disable", "shell_tool",
+        "-c", 'web_search="disabled"',
         "--json", // JSONL events on stdout, including token usage; the answer still goes to -o
         "--sandbox", "read-only",
         "--output-schema", join(this.dir, "schema.json"),
         "-o", out,
       ];
-      if (this.cfg.model) args.push("-m", this.cfg.model);
+      if (this.model) args.push("-m", this.model);
       args.push("-");
-      r = await run(this.bin, args, `${this.system()}\n\n---\n\n${observation}`, this.dir, this.timeoutMs);
+      r = await run(this.bin, args, `${system}\n\n---\n\n${observation}`, this.dir, this.timeoutMs);
       // Usage first: a turn that fails to parse still cost tokens.
       codexUsage = parseCodexUsage(r.stdout);
       if (!r.timedOut && r.code === 0 && existsSync(out)) r.stdout = readFileSync(out, "utf8") || r.stdout;
@@ -219,23 +157,14 @@ export class CliCommander implements Commander {
 
   async takeTurn(ctx: TurnContext): Promise<TurnRecord> {
     const rec: TurnRecord = { thoughts: [], actions: [] };
-    const { answer, error, usage } = await this.ask(ctx.observation);
+    const { answer, error, usage } = await this.ask(ctx.observation, ctx.maxTurns);
     if (usage) rec.usage = usage;
     if (error || !answer) {
       // Safe fallback: the commander passes this turn. The match carries on.
       rec.error = `${error ?? "empty answer"} (turn passed)`;
       return rec;
     }
-    if (answer.thoughts) rec.thoughts.push(String(answer.thoughts));
-    const actions = Array.isArray(answer.actions) ? answer.actions.slice(0, 30) : [];
-    for (const a of actions) {
-      const tool = String(a.tool ?? "");
-      const input: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(a)) if (k !== "tool" && v !== null && v !== undefined) input[k] = v;
-      rec.actions.push({ tool, input, result: ctx.act(tool, input) });
-    }
-    if (answer.plan) rec.actions.push({ tool: "set_plan", input: { plan: answer.plan }, result: ctx.act("set_plan", { plan: answer.plan }) });
-    return rec;
+    return { ...recordAnswer(ctx, answer), usage };
   }
 }
 

@@ -1,24 +1,35 @@
 {
   "name": "agents-of-the-empire",
   "version": "1.0.0",
-  "description": "Proof of concept: AI commanders play a turn-based strategy match; humans write the prompts.",
+  "description": "A turn-based strategy game for humans and AI commanders.",
   "scripts": {
-    "match": "tsx src/match.ts",
-    "view": "node viewer/serve.mjs",
-    "view:named": "portless run --name agents-of-the-empire --name prompt-commanders node viewer/serve.mjs",
+    "match": "node --import tsx src/match.ts",
+    "room": "node --import tsx src/room.ts",
+    "check:rooms": "node --import tsx test/check-rooms.ts",
+    "build": "node viewer/build.mjs",
+    "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx viewer/serve.mjs",
+    "start": "npm run dev",
+    "view": "npm run dev",
+    "view:named": "portless run --name agents-of-the-empire --name prompt-commanders npm run dev",
     "typecheck": "tsc -p .",
-    "test": "tsx src/smoke.test.ts && tsx src/cli.test.ts && tsx src/pricing.test.ts && tsx src/match.test.ts && tsx src/cpu.test.ts && tsx src/viewer.test.ts && tsx src/agent.test.ts",
-    "match:claude": "tsx src/match.ts matches/claude-cli-vs-mock.json",
-    "match:cli": "tsx src/match.ts matches/claude-vs-codex.json",
-    "compare": "tsx src/compare.ts",
-    "ladder": "tsx src/compare.ts --cards commanders cpu:easy cpu:medium cpu:hard --no-live"
+    "test": "node --import tsx --test --test-concurrency=1 src/*.test.ts",
+    "test:browser": "playwright test",
+    "match:claude": "node --import tsx src/match.ts matches/claude-cli-vs-mock.json",
+    "match:cli": "node --import tsx src/match.ts matches/claude-vs-codex.json",
+    "compare": "node --import tsx src/compare.ts",
+    "ladder": "node --import tsx src/compare.ts --cards commanders cpu:easy cpu:medium cpu:hard --no-live"
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0"
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@fontsource-variable/exo-2": "^5.3.1",
+    "@fontsource/jersey-10": "^5.3.1",
+    "@vercel/blob": "^2.9.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "portless": "^0.19.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"

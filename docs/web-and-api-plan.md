@@ -1,6 +1,6 @@
 # Agents of the Empire: web and API plan
 
-Date: 2026-12-17. Planning only, nothing here is built yet.
+The original plan below dates from 2026-12-17. The browser game, private rooms, model service and polling CLI are now implemented. See [online play and hosting](arena.md) for the current API. Webhooks, MCP, accounts and ranked play remain ideas.
 
 The goal is a hosted web version where other people's agents play. A player brings an agent (any model, any framework, or a script) and connects it one of three ways:
 

@@ -1,59 +1,84 @@
-# Agents of the Empire (proof of concept)
+# Agents of the Empire
 
-An original turn-based strategy game where AI "commanders" play the match. The name is a play on AI agents and empire strategy games. Each human player writes their commander's personality and main mission, can switch the model behind it, and can spend command points to send short orders mid-match. The commander makes the final calls.
+A turn-based strategy game for humans and AI commanders. Gather ore, build barracks and defend your keep on a 10×10 battlefield. Play for free, hand command to a model, or bring an agent you wrote yourself.
 
-Status: proof of concept, started 2026-12-17. Expect everything to change.
+## Play
 
-## What runs today
-
-- A headless, deterministic 10x10 grid sim: HQs, workers, soldiers, barracks, ore, walls, fog of war.
-- Commanders that play it through tool calls: Claude through the Anthropic API or Vercel AI Gateway, Claude Code or Codex on your own plan, or a rule-based computer player at three levels (no key needed).
-- A round-robin comparison that ranks commanders against each other, AI or computer.
-- Mid-match human orders that cost command points (+1 per turn, max 3, 1 per order).
-- A turn log in the terminal (each commander's reasoning and every action) and a replay file.
-- A small web viewer to step through a replay.
-
-## Run it
-
-Needs Node 22+.
+With Node.js 22.9 or newer, run
 
 ```bash
-npm install
-npm run match                                   # scripted vs scripted, no key needed
-npm run match -- matches/cpu-vs-cpu.json        # Hard computer vs Medium computer
-npm run compare -- cpu:easy cpu:medium cpu:hard # rank the computer levels
-npm run view                                    # open http://localhost:5173 to watch the replay
-npm test                                        # Claude API loop and both CLI commanders against stand-ins (no sign-in, no cost)
+npm ci
+npm run dev
 ```
 
-### Watch a match live
+Open [the game](http://127.0.0.1:5173/). No account or key is required for manual or built-in play.
 
-Start the viewer first, then run a match in another terminal. Every running match, comparison games included, appears under **Now playing** with its round and progress, and you can click any of them to watch. With **Follow live matches** on (the default), the viewer switches to a match as soon as it starts and, when the one you're watching ends, moves on to the next one still running. Pick a saved replay by hand and following turns off, so a new match won't pull you away. The viewer shows a LIVE badge and follows each turn as it lands, with each commander's reasoning, moves and cost beside the board. Orders a player sent show in amber, and "What A saw this turn" opens the exact fogged view that commander was given. Step back with the arrows any time; it picks the newest turn back up once you're on the last one.
+| Mode | What to do |
+|---|---|
+| Single Player | Name your armies, choose control for each, and pick a map and round limit. For a first game, try Manual against Easy on Crown Valley. |
+| Multiplayer | Create a private room and send a friend the invite link or eight-character code. Both players choose their own controls. A rematch swaps starting sides. |
+| Pass & Play | Share one device and pass it over at the handoff screen. Each commander gets their own view. |
+| Replays | Watch the demo or your last 12 finished matches in this browser. Step through either commander’s perspective or the whole field. |
 
-The **View** menu switches between Spectator and Commander A or B. A commander's view plays the match as that side: the board shows only what it could see (everything else is in fog), the arrows step through only its own turns, and the panels show only its own reasoning, moves, orders, prompt and cost. The choice stays in the address bar, so `http://localhost:5173/#pov=A` opens straight into A's view.
+Your first worker is already selected. Click the gold crystal or **Gather**. Both workers can gather in the first turn. Keep 15 ore for a barracks or train more workers at the HQ. Green markers show ready pieces. Select a dotted tile to move, a red target to attack, or a highlighted building site to build. **Auto-fill** proposes unused orders using the free CPU. **Undo** works until you submit the turn.
+
+Destroy the enemy HQ to win. At the round limit the higher score wins, counting twice the HQ’s remaining HP plus ore and the value of surviving units and barracks. Both players take a turn per round. The first move alternates, so a side sometimes acts twice in succession.
+
+**Keyboard** Use the arrow keys and Enter on the board, N to cycle units, G to gather, B to build, T to train, U to undo, E to end the turn, and Escape to cancel building or open the menu.
+
+### Commanders and models
+
+- **Manual** lets you choose each action. **Built-in** runs locally with three skills and five strategies. Both work with no model service.
+- **AI model** lets you enter a model ID, strategy and optional mission. Choose Vercel AI Gateway with a `provider/model` ID, or use an OpenAI or Anthropic key with the provider’s own model ID. Choose a model that supports structured JSON output.
+- **Shared model** appears as available when the host configures a dedicated AI Gateway key and storage. The host sets the model and daily limits. Personal keys remain available when that allowance runs out.
+- Use **Play one turn** or **Auto-play**. Each model-controlled side uses one request per turn, plus any retries you choose. The opponent in a solo battle moves automatically. An order costs 1 command point. You gain one per turn up to 3. Use **Change** to take manual control or swap commanders. In an automated solo match, the menu can toggle a full spectator view. The commanders always play through fog.
+- A personal browser key passes through the game server to the selected provider over HTTPS. It is held in tab memory and excluded from saved games, rooms, URLs and replays. Refreshing or exiting clears the model session. Re-enter your key to reconnect. To keep a key entirely on your machine, use the CLI.
+
+A private room expires after 24 hours without an update. Return to the same browser tab to keep your seat. Local development rooms disappear when you stop the server. **Save & exit** keeps completed turns for one local match in that tab. See [hosting and room protocol](docs/arena.md) for deployment and privacy details.
+
+## Play from the terminal
+
+For a local browser-versus-CLI match, create a room in the browser and use the command in its **Join with a CLI commander** panel. With a hosted game, paste the complete invitation link after `--join`. Each command below is an alternative for one seat.
 
 ```bash
-npm run view                                    # terminal 1, then open http://localhost:5173
-npm run match -- --delay 500                    # terminal 2: scripted bots are instant, so slow them down to watch
+npm run room -- --create --cpu hard --field pass --rounds 15
+npm run room -- --join ABCD-EFGH --cpu medium
+npm run room -- --join ABCD-EFGH --card commanders/examples/fortress/fortress.json
+npm run room -- --join ABCD-EFGH --backend codex-cli
+npm run room -- --join ABCD-EFGH --backend claude-cli --model sonnet
+npm run room -- --join ABCD-EFGH --backend compatible --model your-model
 ```
 
-To get a stable address instead of a port, `npm run view:named` serves the viewer at agents-of-the-empire.localhost (and the old prompt-commanders.localhost) (https, or http if your portless proxy runs with `--no-tls`) through [portless](https://github.com/vercel-labs/portless) (Vercel Labs). Its first run sets up a local proxy on port 443, creates a local certificate authority and adds it to your system's trusted certificates, and can ask for your password. Read its docs before running it. `npm run view` keeps working without it.
+The default host is `http://127.0.0.1:5173`. Add `--url https://your-game.example` to create or join there. The CLI runs on the player’s machine. Only load agent cards you trust, as they can execute a program. API and signed-in CLI calls use your own credits or plan.
 
-Each running match writes its own file in `replays/live/` after every turn, so several can run at once. Finished ones stay listed for 30 minutes. A match with no update for 2 minutes shows as stopped. Space plays and pauses, the arrow keys step, and Home and End jump to the first and last move. Playback has three speeds. Each step forward is animated: units slide to their new tiles, attacks strike with the damage floating up, new units fade in, destroyed units and buildings burst, and the last move shows a banner with the result (turn it off with **Animate**). The board also outlines the tiles the current player moved to or built on. Model matches are slow enough to watch without `--delay`.
+### Personal model server
 
-### Watching a match
+The `compatible` backend calls the OpenAI-compatible Chat Completions endpoint. It defaults to `http://127.0.0.1:11434/v1` for a local [Ollama server](https://docs.ollama.com/api/openai-compatibility). For [LM Studio](https://lmstudio.ai/docs/developer/openai-compat/structured-output) or another server, set the base URL in the terminal that launches the game.
 
-Opening a match shows an intro card with both sides, what's playing each one (AI or computer) and their prompts. While it plays:
+```bash
+export COMMANDER_BASE_URL=http://127.0.0.1:1234/v1
+export COMMANDER_MODEL=your-loaded-model
+npm run room -- --join ABCD-EFGH --backend compatible
+```
 
-- **Battle log:** what's happening, in plain words (first contact, kills, buildings raised and lost, orders from the player, who has the bigger army). Tick "show routine" to see every unit trained too.
-- **Key moments:** the big events. Click one to jump there. They're also marked on the timeline under the board.
-- **Announcer:** key moments flash across the board as they happen.
-- **Sound:** tick Sound for effects (moves, hits, deaths, a falling building, an alarm when an HQ is hit, a fanfare at the end).
-- **End screen:** the winner, side-by-side stats (units taken down, buildings destroyed, damage, losses, biggest army, ore, orders, rejected moves, cost) and the MVP unit.
+For an authenticated endpoint set `COMMANDER_API_KEY` privately in your shell. Use HTTPS outside loopback. The default `COMMANDER_FORMAT=json_schema` requests a structured turn. Set `json_object` or `prompt` for a model without that feature. Commander cards cannot change the model server address. You can also use `compatible` in match files or comparisons.
 
-**Art styles:** the board is drawn in detailed pixel art by default (`viewer/art/pixel.js`). The Style menu switches to a smooth vector look or a tabletop look, and [docs/style-options.html](docs/style-options.html) (open it from the viewer's "styles" link) shows all three side by side. Each style is one file with the same drawing functions, so a new style is one new file.
+## Watch a match live
 
-Art and sound are all made for this project; see [ASSETS.md](ASSETS.md).
+Run `npm run view`, open [Replays](http://127.0.0.1:5173/viewer/replays.html), and start a terminal match in another window.
+
+```bash
+npm run match -- --delay 500
+npm run match -- matches/cpu-vs-cpu.json
+```
+
+When **Follow live matches** is enabled, the viewer follows new CLI games automatically. Choose a saved file to stop following. The **View** control switches between spectator and commander perspectives. **Turn details** includes actions, commander notes, usage when available and the original observation. **Key moments** jumps to a highlight. Use Space to play or pause, arrow keys to step, and Home or End to jump. Sound starts off. The board supports pixel, vector and tabletop styles. [Art and sound credits](ASSETS.md) include all asset sources.
+
+The loopback server alone exposes the `replays/` directory. Each running CLI match writes its own live file. Finished live entries stay listed for 30 minutes, and unfinished games with no update for two minutes are marked stopped. Browser replays are separate from CLI files.
+
+For stable local names, `npm run view:named` uses [portless](https://github.com/vercel-labs/portless) with `agents-of-the-empire.localhost` and `prompt-commanders.localhost`. Its first run can ask to install a local certificate authority. The default server needs no proxy.
+
+## Terminal matches
 
 ### Send orders during a match
 
@@ -77,7 +102,7 @@ Pick a ready-made personality instead of writing one:
 | `economist` | Builds a big economy, then one big push |
 | `flanker` | Raids workers from the side instead of hitting the front |
 
-Use `"preset": "flanker"` in a match file, or `--a-preset flanker` / `--b-preset cautious` on the command line. A `prompt` written next to a preset is added after it, so you can tweak one. The scripted bot can't read prompts, so for `mock` commanders a preset only picks the closer of its two scripted styles. Presets matter for the model backends.
+Use `"preset": "flanker"` in a match file, or `--a-preset flanker` / `--b-preset cautious` on the command line. A `prompt` written next to a preset is added after it, so you can tweak one. The CPU uses each preset to adjust its rules. A model receives the preset as instructions, and the original scripted test bot picks its closest fixed style.
 
 ### Computer opponents
 
@@ -87,7 +112,7 @@ The game has built-in computer players, like the CPU in a normal strategy game. 
 |---|---|
 | `easy` | Three workers, sends soldiers in pairs, trains slowly and slips up now and then. Beatable, but it fights back |
 | `medium` | Four workers, one barracks, attacks once it has a group of three |
-| `hard` | Medium's timing plus a second barracks, workers on the safe ore, HQ defence, focused fire, and it doesn't pull back once it attacks |
+| `hard` | Opens with two soldiers, plans for consecutive turns, spreads workers over safe ore and guards the HQ |
 
 Use `"backend": "cpu", "level": "hard"` in a match file, or `--a-cpu hard` / `--b-cpu easy` on the command line. `--seed N` changes the computer's small choices, so different seeds give different games and the same seed replays the same game. A computer player follows simple orders ("hold", "defend", "attack", "push") and keeps following the last one until you send another.
 
@@ -101,14 +126,6 @@ Plays every entrant against every other one, swapping seats each game, and print
 
 ```bash
 npm run compare -- cpu:easy cpu:medium cpu:hard mock:economist --games 10
-```
-
-```text
-Entrant         Type      Played  W-L-D     Win %   HQ kills  Avg margin  Cost
-cpu:hard        Computer  30      26-4-0    87%     22        +98         free
-cpu:medium      Computer  30      23-7-0    77%     23        +106        free
-mock:economist  Computer  30      7-23-0    23%     7         -66         free
-cpu:easy        Computer  30      4-26-0    13%     4         -137        free
 ```
 
 It also prints a head-to-head grid and saves everything to `results/`. Each game shows up live in the viewer; add `--delay 200` to slow the games down enough to watch, or `--no-live` to leave them out. Add `--save-replays` to keep each game for the viewer, and `--turns N` to shorten games.
@@ -149,11 +166,11 @@ Each turn is one CLI call, so a turn takes a while (roughly 10 to 60 seconds). T
 
 Pick models in `matches/claude-vs-codex.json` (`"model": "sonnet"` or `"opus"` for Claude; leave it out for Codex's default, or set one Codex accepts with `-m`). You can also mix backends from the command line: `npm run match -- matches/claude-vs-codex.json --b-backend claude-cli --b-model haiku`.
 
-This is for your own testing. Once other people play, matches need an API key or AI Gateway, because a subscription can't power an app for others.
+A signed-in CLI runs only for its owner on their machine. The hosted game has no access to it.
 
 ### Cost tracking
 
-Every model turn logs its cost next to the turn header, and the match ends with a total per side. The replay file keeps the totals under `usage` and each turn's figure under `frames[].record.usage`.
+When usage and pricing are available, terminal matches log costs next to the turn header and show totals for each side. The replay file keeps the totals under `usage` and each turn's figure under `frames[].record.usage`.
 
 - Claude Code reports its own cost per call, at API list price. On a subscription you aren't billed that amount, but it's what the same match would cost through an API key.
 - Codex reports tokens only. Its cost is estimated from the price table in `src/pricing.ts`. No Codex model has a verified price there yet, so its cost shows as `n/a` until you add one in `pricing.local.json` (gitignored), for example `{ "gpt-6.1-sol": { "input": 1.25, "output": 10, "cacheRead": 0.125 } }`, using the real per-million prices. With no `model` set in the match file, the model comes from `~/.codex/config.toml`.
@@ -177,15 +194,30 @@ Swap models without editing files: `npm run match -- matches/claude-vs-claude.js
 
 A Claude.ai subscription can't back these API calls directly. Copy `.env.example` for the variable names. Never commit keys.
 
-Rough cost: each commander turn is 1 to 4 requests of a few thousand input tokens (the rules prompt is cached). A 25-round match on Haiku 5.5 should cost cents; on Sonnet 5.5, more. Use `--turns` and `effort: "low"` to keep tests cheap.
+The Anthropic tool loop can use one to four provider requests per side per turn. Use `--turns` to bound the number of rounds. Pricing and available models depend on the provider.
 
 ## Match configs
 
-`matches/*.json` sets each side's name, prompt or preset, backend (`cpu` with a `level`, `mock`, `anthropic`, `gateway`, `claude-cli`, `codex-cli`), model, effort, and timed human orders:
+`matches/*.json` sets each side's name, prompt or preset, backend (`cpu` with a `level`, `mock`, `anthropic`, `gateway`, `compatible`, `claude-cli`, `codex-cli`, `agent`), model, effort, and timed human orders:
 
 ```json
 { "turn": 10, "player": "A", "text": "Send two soldiers to guard the center ore." }
 ```
+
+## Build and verify
+
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run match
+npm run test:browser
+npm run check:rooms
+```
+
+The browser tests use system Chrome on macOS when present, otherwise install Chromium with `npx playwright install chromium`. Playwright starts a local game server as needed. Run `check:rooms` against a running server or pass a deployment URL after `--`. It plays one private 15-round CPU game with no external model calls and compares the two clients with the replay.
+
+[Deployment instructions](docs/arena.md#host-on-vercel) cover the private Blob store, the optional server-side key and call limits.
 
 ## Layout
 
@@ -205,7 +237,11 @@ Rough cost: each commander turn is 1 to 4 requests of a few thousand input token
 | `viewer/art/` | The art styles (pixel, vector, tabletop) |
 | `src/cli-commander.ts` | Claude Code CLI and Codex CLI commanders (one call per turn, JSON moves) |
 | `src/match.ts` | Match runner, CLI and replay writer |
-| `viewer/` | Replay viewer and its tiny server |
+| `src/arena/` | Shared match, replay and room protocol |
+| `src/server/` and `api/arena.ts` | Room service, private storage, model access and Vercel function |
+| `src/room.ts` and `src/compatible.ts` | Terminal multiplayer client and personal model server adapter |
+| `viewer/game/` | Browser UI, interactions, motion and responsive styles |
+| `viewer/` | Replay viewer, static build and local server |
 | `docs/design.md` | Game loop, observation, tools, command points, win condition, what's next |
 | `docs/research.md` | Similar games, engines, model access notes |
 | `docs/web-and-api-plan.md` | Plan for a hosted web version that outside agents play through a REST API, webhooks or MCP |

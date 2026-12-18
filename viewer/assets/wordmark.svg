@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 268 148" role="img" aria-label="Agents of the Empire">
+  <!-- Original pixel lettering. The raised faces share the same stepped silhouettes. -->
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#fffde1"/><stop offset=".46" stop-color="#fff8cf"/><stop offset=".47" stop-color="#f7dfab"/>
+      <stop offset=".72" stop-color="#ffe9bc"/><stop offset="1" stop-color="#fff9df"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fff7a1"/><stop offset=".18" stop-color="#ffe77b"/><stop offset=".48" stop-color="#ffc445"/>
+      <stop offset=".49" stop-color="#fba330"/><stop offset=".8" stop-color="#ffbb39"/><stop offset="1" stop-color="#ffdb57"/>
+    </linearGradient>
+    <path id="A" fill-rule="evenodd" d="M0 42V36H3V28H5V20H7V12H9V4H7V0H29V4H27V12H29V20H31V28H33V36H36V42H20V36H22V30H13V36H16V42ZM14 23H21V18H19V10H16V18H14Z"/>
+    <path id="G" d="M6 0H30V13H23V8H12V34H21V25H16V18H34V24H31V42H6V39H3V36H0V6H3V3H6Z"/>
+    <path id="E" d="M0 0H31V13H24V8H14V17H26V24H14V34H24V29H31V42H0V36H3V6H0Z"/>
+    <path id="N" d="M0 0H14V4H16V8H18V12H20V16H22V20H24V6H21V0H36V6H33V42H23V38H21V34H19V30H17V26H15V22H13V18H11V36H14V42H0V36H3V6H0Z"/>
+    <path id="T" d="M0 0H34V14H27V8H23V36H26V42H8V36H11V8H7V14H0Z"/>
+    <path id="S" d="M6 0H30V13H23V8H11V15H15V17H23V19H27V21H30V24H32V36H29V39H26V42H1V29H8V34H21V27H17V25H9V23H5V21H2V18H0V6H3V3H6Z"/>
+    <path id="M" d="M0 0H16V5H18V10H20V15H22V10H24V5H26V0H42V6H39V36H42V42H26V36H29V17H27V22H25V27H23V32H19V27H17V22H15V17H13V36H16V42H0V36H3V6H0Z"/>
+    <path id="P" fill-rule="evenodd" d="M0 0H28V3H31V6H34V22H31V25H28V28H15V36H19V42H0V36H3V6H0ZM15 8V20H23V8Z"/>
+    <path id="I" d="M0 0H19V6H16V36H19V42H0V36H3V6H0Z"/>
+    <path id="R" fill-rule="evenodd" d="M0 0H28V3H31V6H33V19H31V22H27V26H30V31H33V36H36V42H23V38H21V33H19V28H14V36H17V42H0V36H3V6H0ZM14 8V20H22V8Z"/>
+    <g id="top">
+      <use href="#A"/><use href="#G" x="41"/><use href="#E" x="80"/>
+      <use href="#N" x="117"/><use href="#T" x="159"/><use href="#S" x="199"/>
+    </g>
+    <g id="bottom">
+      <use href="#E"/><use href="#M" x="37"/><use href="#P" x="85"/>
+      <use href="#I" x="125"/><use href="#R" x="150"/><use href="#E" x="192"/>
+    </g>
+    <g id="small" fill-rule="evenodd">
+      <path d="M2 0H8V2H10V10H8V12H2V10H0V2H2ZM3 2V10H7V2Z"/>
+      <path d="M13 0H22V2H16V5H21V7H16V12H13Z"/>
+      <path d="M30 0H40V2H37V12H33V2H30Z"/>
+      <path d="M43 0H46V5H50V0H53V12H50V7H46V12H43Z"/>
+      <path d="M56 0H65V2H59V5H64V7H59V10H65V12H56Z"/>
+    </g>
+    <g id="wing" fill="#ffe294" stroke="#211330" stroke-width="2" paint-order="stroke">
+      <path d="M0 4H3V2H5V0H7V2H10V4H58V6H10V8H7V10H5V8H3V6H0Z"/>
+      <path d="M62 4H64V2H66V0H68V2H70V4H72V6H70V8H68V10H66V8H64V6H62Z"/>
+    </g>
+    <g id="crown">
+      <path d="M0 5H3V7H6V9H9V6H11V3H13V0H16V3H18V6H20V9H23V7H26V5H29V9H27V15H25V20H4V15H2V9H0Z" fill="#ffb737" stroke="#171733" stroke-width="3" paint-order="stroke"/>
+      <path d="M0 5H3V9H0ZM26 5H29V9H26ZM13 0H16V4H13ZM3 9H6V11H9V13H5V11H3ZM20 11H23V9H26V11H24V13H20ZM11 6H13V4H16V6H18V9H11ZM4 15H25V17H4Z" fill="#fff7aa"/>
+      <path d="M4 18H25V20H4ZM5 13H10V15H5ZM19 13H24V15H19Z" fill="#c56824"/>
+      <path d="M13 8H16V10H18V13H16V15H13V13H11V10H13Z" fill="#8c4026"/>
+      <path d="M13 10H16V13H13Z" fill="#ff5b48"/><path d="M13 10H15V11H13Z" fill="#ffcf9c"/>
+    </g>
+  </defs>
+  <g transform="translate(119.5 2)"><use href="#crown"/></g>
+  <g stroke-linejoin="miter" paint-order="stroke" transform="translate(18.5 29)">
+    <use href="#top" y="4" stroke="#100f29" stroke-width="7" fill="#100f29"/>
+    <use href="#top" stroke="#17152f" stroke-width="6" fill="#17152f"/>
+    <use href="#top" y="4" fill="#683a3b"/>
+    <use href="#top" y="2" fill="#b66539"/>
+    <use href="#top" y="-1" fill="#fffdec"/>
+    <use href="#top" fill="url(#silver)"/>
+  </g>
+  <g transform="translate(101.5 82)">
+    <use href="#small" y="1" stroke="#130f29" stroke-width="4" fill="#130f29"/>
+    <use href="#small" y="1" fill="#98452a"/><use href="#small" fill="#fff0b3"/>
+  </g>
+  <use href="#wing" x="21" y="83"/><use href="#wing" transform="translate(247 83) scale(-1 1)"/>
+  <g stroke-linejoin="miter" paint-order="stroke" transform="translate(10 101) scale(1.112 .934)">
+    <use href="#bottom" y="4" stroke="#100f29" stroke-width="7" fill="#100f29"/>
+    <use href="#bottom" stroke="#17152f" stroke-width="6" fill="#17152f"/>
+    <use href="#bottom" y="4" fill="#842d25"/>
+    <use href="#bottom" y="2" fill="#d05b1f"/>
+    <use href="#bottom" y="-1" fill="#fff3a3"/>
+    <use href="#bottom" fill="url(#gold)"/>
+  </g>
+</svg>

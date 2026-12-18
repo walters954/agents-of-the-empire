@@ -48,10 +48,11 @@ export function parseEntrant(spec: string): CommanderConfig {
     case "claude-cli":
     case "codex-cli":
     case "anthropic":
+    case "compatible":
     case "gateway":
       return { name: spec, backend, model, preset: preset as PresetName | undefined, prompt: preset ? "" : DEFAULT_AI_PROMPT };
     default:
-      throw new Error(`Unknown entrant "${spec}". Start it with cpu, mock, claude-cli, codex-cli, anthropic or gateway, or give a commander card (.json).`);
+      throw new Error(`Unknown entrant "${spec}". Start it with cpu, mock, claude-cli, codex-cli, compatible, anthropic or gateway, or give a commander card (.json).`);
   }
 }
 
