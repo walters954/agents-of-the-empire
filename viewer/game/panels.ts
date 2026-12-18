@@ -42,7 +42,7 @@ export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId
     const workers = units.filter(u => u.kind === "worker").length;
     const enemy = me !== p && !finished && !watching;
     const role = s.mode === "pass" ? "Player " + (p === "A" ? 1 : 2) : me === p ? "You" : s.room ? "Opponent" :
-      s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : "AI model";
+      s.needsOpponent ? "AI · Paused" : s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : "AI model";
     return `<div class="inset team ${p} ${p===actor && !finished ? "turn" : ""}">
       <div class="team-inner">${portrait(p)}<div class="team-name"><span>${esc(role)}</span>
         <h3 title="${esc(s.names[p])}">${esc(s.names[p])}</h3>

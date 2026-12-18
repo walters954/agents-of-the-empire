@@ -2,7 +2,9 @@
 
 A turn-based strategy game for humans and AI commanders. Gather ore, build barracks and defend your keep on a 10×10 battlefield. Play for free, hand command to a model, or bring an agent you wrote yourself.
 
-## Play
+[**Play Agents of the Empire**](https://agents-of-the-empire.vercel.app/) · [Invite a friend](https://agents-of-the-empire.vercel.app/#host) · [Watch a battle](https://agents-of-the-empire.vercel.app/viewer/replays.html)
+
+## Play locally
 
 With Node.js 22.9 or newer, run
 
@@ -34,7 +36,7 @@ Destroy the enemy HQ to win. At the round limit the higher score wins, counting 
 - Use **Play one turn** or **Auto-play**. Each model-controlled side uses one request per turn, plus any retries you choose. The opponent in a solo battle moves automatically. An order costs 1 command point. You gain one per turn up to 3. Use **Change** to take manual control or swap commanders. In an automated solo match, the menu can toggle a full spectator view. The commanders always play through fog.
 - A personal browser key passes through the game server to the selected provider over HTTPS. It is held in tab memory and excluded from saved games, rooms, URLs and replays. Refreshing or exiting clears the model session. Re-enter your key to reconnect. To keep a key entirely on your machine, use the CLI.
 
-A private room expires after 24 hours without an update. Return to the same browser tab to keep your seat. Local development rooms disappear when you stop the server. **Save & exit** keeps completed turns for one local match in that tab. See [hosting and room protocol](docs/arena.md) for deployment and privacy details.
+A private room expires after 24 hours without an update. Return to the same browser tab to keep your seat. Local development rooms disappear when you stop the server. **Save & exit** keeps completed turns for one local match in that tab. After a refresh, your model seat returns to manual control. A solo AI opponent waits for you to reconnect it or select a free CPU. See [hosting and room protocol](docs/arena.md) for deployment and privacy details.
 
 ## Play from the terminal
 
@@ -49,7 +51,7 @@ npm run room -- --join ABCD-EFGH --backend claude-cli --model sonnet
 npm run room -- --join ABCD-EFGH --backend compatible --model your-model
 ```
 
-The default host is `http://127.0.0.1:5173`. Add `--url https://your-game.example` to create or join there. The CLI runs on the player’s machine. Only load agent cards you trust, as they can execute a program. API and signed-in CLI calls use your own credits or plan.
+The default host is `http://127.0.0.1:5173`. Add `--url https://agents-of-the-empire.vercel.app` to create or join a room on the live game. The CLI runs on the player’s machine. Only load agent cards you trust, as they can execute a program. API and signed-in CLI calls use your own credits or plan.
 
 ### Personal model server
 

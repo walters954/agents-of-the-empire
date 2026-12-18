@@ -41,6 +41,8 @@ const code = first.code;
 assert.equal(first.game.units.length,2);
 assert.equal(first.players.B,null);
 const second = await call("B",{op:"join",code,player:{name:"South",control:"CLI"}});
+assert.ok(first.startedAt && !Number.isNaN(Date.parse(first.startedAt)));
+assert.equal(second.startedAt, first.startedAt);
 assert.equal(second.game.units.length,2);
 assert.equal(await call("B",{op:"state",code,version:second.version}),null);
 console.log("Both private seats connected. Confirmed independent views and unchanged-state polling.");
@@ -66,6 +68,7 @@ while (!state.game.winner) {
   if (state.index%10===0) console.log(`Completed ${state.index/2} rounds.`);
 }
 const peer = await call(state.seat==="A"?"B":"A",{op:"state",code});
+assert.equal(peer.startedAt, first.startedAt);
 assert.deepEqual(peer.history,state.history);
 assert.deepEqual(peer.game,state.game);
 assert.deepEqual(peer.scores,state.scores);

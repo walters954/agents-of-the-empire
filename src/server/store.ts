@@ -26,36 +26,40 @@ export class LocalStore implements Store {
   }
 }
 
-let diagnosed = false;
+// Blob may return a weak ETag for HTTP-compressed downloads. A conditional
+// put needs a strong storage validator. Never strip W/ or unconditionally
+// overwrite. If compression was forced, read metadata *before* a fresh body
+// so that a concurrent write can only cause a conflict, never a lost turn.
+export async function readForUpdate<T>(
+  download: () => Promise<Entry<T> | null>,
+  metadata: () => Promise<string>,
+): Promise<Entry<T> | null> {
+  const first = await download();
+  if (!first || (first.etag && !first.etag.startsWith("W/"))) return first;
+  const etag = await metadata();
+  if (!etag || etag.startsWith("W/")) throw new Error("Missing write validator");
+  const fresh = await download();
+  return fresh && { value: fresh.value, etag };
+}
+
 export const blobStore: Store = {
   async read<T>(key: string, forUpdate = true) {
-    // A download can carry a weak HTTP validator for compressed content.
-    // Capture the storage API's write validator *before* reading the body.
-    // If another write lands in between, our conditional put fails safely.
     const abortSignal = AbortSignal.timeout(8000);
-    let validator: string | undefined;
-    if (forUpdate) {
-      try {
-        validator = (await head(key, { abortSignal })).etag;
-        if (!validator) throw new Error("Missing write validator");
-      } catch (error) {
-        if (error instanceof BlobNotFoundError) return null;
-        throw error;
-      }
-    }
-    // Bypass the CDN so that an opponent sees the committed turn immediately.
-    const hit = await get(key, { access: "private", useCache: false, abortSignal });
-    if (!hit || hit.statusCode !== 200) return null;
-    if (validator && !diagnosed) {
-      diagnosed = true;
-      const download = hit.blob.etag;
-      console.info("Blob validator format", {
-        same: validator === download, weak: download.startsWith("W/"),
-        readLength: download.length, writeLength: validator.length,
-        encoded: hit.headers.has("content-encoding"),
+    const download = async () => {
+      const hit = await get(key, {
+        access: "private", useCache: false, abortSignal,
+        headers: forUpdate ? { "Accept-Encoding": "identity" } : undefined,
       });
+      if (!hit || hit.statusCode !== 200) return null;
+      return { etag: hit.blob.etag, value: await new Response(hit.stream).json() as T };
+    };
+    if (!forUpdate) return download();
+    try {
+      return await readForUpdate(download, async () => (await head(key, { abortSignal })).etag);
+    } catch (error) {
+      if (error instanceof BlobNotFoundError) return null;
+      throw error;
     }
-    return { etag: validator ?? hit.blob.etag, value: await new Response(hit.stream).json() as T };
   },
   async save(key, value, etag) {
     try {

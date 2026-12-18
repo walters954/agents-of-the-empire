@@ -16,6 +16,7 @@ export interface RoomView extends Position {
   players: { A: Seat; B: Seat | null };
   version: number;
   match: number;
+  startedAt?: string;
   rematch: PlayerId[];
   expires: number;
   rejected?: number;

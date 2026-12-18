@@ -220,6 +220,12 @@ test("an invite joins two isolated browsers, survives refresh, rejects a third s
     await click(host,"#confirm");
     await expect(host.locator("#modal-title")).toHaveText("Defeat");
     await expect(guest.locator("#modal-title")).toHaveText("Victory");
+    const archive = () => host.evaluate(() => JSON.parse(localStorage.getItem("empire:replays:v1") || "[]"));
+    const saved = await archive();
+    expect(saved).toHaveLength(1);
+    await host.reload();
+    await expect(host.locator("#modal-title")).toHaveText("Defeat");
+    expect(await archive()).toEqual(saved);
     await click(host,"#rematch");
     await expect(guest.locator("#rematch")).toContainText("Accept");
     await click(guest,"#rematch");
@@ -231,6 +237,83 @@ test("an invite joins two isolated browsers, survives refresh, rejects a third s
     await guest.close();
     await third.close();
   }
+});
+
+test("lost HTTP replies can be recovered without losing the guest, changing a commander or double playing",async ({page:host,browser,baseURL})=>{
+  const guest = await browser.newPage({baseURL, reducedMotion:"reduce"});
+  try {
+    await host.goto("/#host");
+    await click(host,'#control-A [data-option="Built-in"]');
+    await click(host,"#control-A .edit-driver");
+    await click(host,'#skill [data-option="hard"]');
+    await host.locator("#strategy").selectOption("flanker");
+    await click(host,'#commander-form [type="submit"]');
+    await click(host,"#begin");
+    await expect(host.locator("#copy-link")).toBeVisible();
+    await guest.goto(host.url());
+    let drop = true;
+    await guest.route("**/api/arena",async route=>{
+      if (drop && route.request().method() === "POST" && route.request().postDataJSON().op === "join") {
+        drop = false;
+        expect((await route.fetch()).ok()).toBe(true);
+        return route.abort("failed");
+      }
+      return route.continue();
+    });
+    await click(guest,"#begin");
+    await expect(guest.locator("#lobby-error")).toBeVisible();
+    await click(guest,"#begin");
+    await expect(guest.locator("#dispatch")).toContainText("Enemy turn");
+    await expect(host.locator("#switch")).toContainText("Flanker · Hard");
+    await host.reload();
+    await expect(host.locator("#switch")).toContainText("Flanker · Hard");
+    let submissions = 0;
+    await host.route("**/api/arena",async route=>{
+      if (route.request().method() === "POST" && route.request().postDataJSON().op === "turn") {
+        submissions++;
+        expect((await route.fetch()).ok()).toBe(true);
+        return route.abort("failed");
+      }
+      return route.continue();
+    });
+    await click(host,"#run");
+    await expect(host.locator("#dispatch")).toContainText("Enemy turn");
+    await expect(guest.locator("#gather")).toBeEnabled();
+    await expect(host.locator("#retry")).toHaveCount(0);
+    expect(submissions).toBe(1);
+    await click(guest,"#match-menu");
+    await click(guest,"#resign");
+    await click(guest,"#confirm");
+    await expect(host.locator("#modal-title")).toHaveText("Victory");
+  } finally { await guest.close(); }
+});
+
+test("a saved AI opponent waits for a new choice before using a free commander",async ({page})=>{
+  const queries: string[] = [];
+  await page.route("**/api/arena",async route=>{
+    if (route.request().method() === "GET") return route.fulfill({json:{rooms:true,sharedModel:null,local:false}});
+    queries.push(route.request().postDataJSON().op);
+    return route.fulfill({status:502,json:{error:"Unexpected model call"}});
+  });
+  await page.goto("/#solo");
+  await click(page,'#control-B [data-option="AI model"]');
+  await page.locator("#key").fill("temporary-test-key");
+  await page.locator("#mission").fill("Secure the crystal");
+  await click(page,'#commander-form [type="submit"]');
+  await click(page,"#begin");
+  await page.reload();
+  await click(page,"#gather");
+  await click(page,"#end");
+  await expect(page.locator("#reconnect-opponent")).toBeVisible();
+  await page.reload();
+  await click(page,"#reconnect-opponent");
+  await expect(page.locator("#key")).toHaveValue("");
+  await expect(page.locator("#mission")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await click(page,"#free-opponent");
+  await expect(page.locator("#gather")).toBeEnabled();
+  await expect(page.locator("#round")).toContainText("Round 2");
+  expect(queries).toEqual([]);
 });
 
 test("API keys stay out of storage and replay data, and a rejected model call can be retried",async ({page})=>{

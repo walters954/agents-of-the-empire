@@ -11,7 +11,7 @@ import { keyOf, pieceAt, pieces, readyUnits, targets } from "./tiles.ts";
 import { bot, editDriver, makeBot, suggest, type Driver } from "./commander.ts";
 import { go, portrait } from "./lobby.ts";
 import { remember } from "./archive.ts";
-import { saveSession, updateRoom, type Session } from "./session.ts";
+import { forgetRoom, saveSession, updateRoom, type Session } from "./session.ts";
 import { showResults } from "./results.ts";
 import * as panel from "./panels.ts";
 
@@ -81,6 +81,7 @@ class Match {
     if (this.s.room && !this.s.room.players.B) this.wait();
     else if (this.s.mode === "pass" && this.s.battle!.turns.length) this.curtain();
     else this.mount();
+    if (this.s.reconnectModel) toast("Resumed in manual mode. Choose your commander to reconnect a model.", 6500);
     this.schedulePoll();
   }
   close() {
@@ -133,7 +134,7 @@ class Match {
         const next = await this.send("resign");
         if (this.stopped) return;
         this.s.room = next;
-        saveSession(this.s);
+        forgetRoom(next.code);
         go("multi");
       } catch (e) { toast(message(e)); this.reconnect(); }
     });
@@ -217,6 +218,16 @@ class Match {
         if (this.mine) this.change({ ...driver, mode:"Manual", key:"" },me);
         else this.change(bot(),this.actor);
       };
+    } else if (!this.mine && this.s.needsOpponent) {
+      el.innerHTML = bar + `<div class="complete">
+          <h3>Reconnect opponent</h3>
+          <p class="fine">The AI key and mission were cleared when you left. Choose who plays this turn.</p>
+        </div><div class="commit">
+          <button class="btn" id="free-opponent">Use free CPU</button>
+          <button class="btn gold" id="reconnect-opponent">Set up AI</button>
+        </div>`;
+      $("#free-opponent").onclick = () => this.change(bot(),"B");
+      $("#reconnect-opponent").onclick = () => this.edit("B",true);
     } else if (this.busy || !this.mine) {
       const info = this.busy ? this.model ? "Commander is deciding…" : "Resolving orders…" :
         this.s.room ? "Waiting for orders…" : "Preparing a move…";
@@ -364,11 +375,12 @@ class Match {
     else send();
   }
 
-  private edit(p: PlayerId) {
+  private edit(p: PlayerId, model = false) {
     if (this.busy || this.pending) return;
     this.auto = false;
     clearTimeout(this.stepTimer);
-    void editDriver(this.s.drivers[p], next => {
+    const initial = this.s.drivers[p];
+    void editDriver(model ? { ...initial, mode:"AI model" } : initial, next => {
       if (this.stopped || this.pos.game.winner) return;
       if (p === this.me && this.actions.length && next.mode !== "Manual") {
         confirmAction("Discard planned moves?", "Your new commander will choose all moves for this turn.", "Switch", () => this.change(next,p));
@@ -384,6 +396,8 @@ class Match {
   private change(next: Driver,p: PlayerId) {
     this.auto = false;
     this.s.drivers[p] = next;
+    if (p === "B") this.s.needsOpponent = false;
+    saveSession(this.s);
     this.cpu[p] = makeBot(next,this.s.seed);
     this.orders[p] = this.notes[p] = this.reports[p] = "";
     this.blocked = "";
@@ -396,6 +410,7 @@ class Match {
     clearTimeout(this.stepTimer);
     if (this.stopped || !this.board || this.pos.game.winner || this.blocked || this.busy || this.pending) return;
     const foe = !this.mine && this.s.mode === "solo";
+    if (foe && this.s.needsOpponent) return;
     if (!foe && !(this.mine && this.auto && !this.manual)) return;
     if (this.s.drivers[this.actor].mode === "AI model" && document.hidden) return;
     const ms = foe && !this.auto ? Math.min(875,prefs.pace) : prefs.pace;
@@ -472,7 +487,7 @@ class Match {
 
   private send(op: string, turn?: Turn) {
     const { code,version } = this.s.room!;
-    return post<RoomView>({op,code,version,turn}, this.s.token,undefined,
+    return post<RoomView>({op,code,version,turn,control:this.s.drivers[this.me].mode}, this.s.token,undefined,
       AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(19_000)]));
   }
 
@@ -504,7 +519,7 @@ class Match {
         status.hidden = false;
         status.textContent = expired ? message(e) : "Connection lost. Reconnecting…";
       }
-      if (expired) { this.auto = false; clearTimeout(this.stepTimer); return; }
+      if (expired) { forgetRoom(r.code); this.auto = false; clearTimeout(this.stepTimer); return; }
     }
     this.schedulePoll();
   }
@@ -513,6 +528,11 @@ class Match {
     const previous = this.s.room!;
     if (r.version <= previous.version) return;
     this.s.room = r;
+    if (!r.players.B && r.game.winner) {
+      forgetRoom(r.code);
+      go("multi");
+      return;
+    }
     this.s.names = { A:r.players.A.name,B:r.players.B?.name ?? "Waiting…" };
     if (!previous.players.B && r.players.B) {
       if (modal.open) modal.close();
@@ -571,7 +591,7 @@ class Match {
   }
   private restart() {
     if (modal.open) modal.close();
-    this.s.createdAt = new Date().toISOString();
+    this.s.createdAt = this.s.room?.startedAt || new Date().toISOString();
     this.s.seed++;
     this.auto = false;
     this.archive = undefined;

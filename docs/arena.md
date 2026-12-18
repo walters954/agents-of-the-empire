@@ -69,6 +69,8 @@ A response includes `seat`, `players`, `code`, `version`, `index`, `match`, `opt
 }
 ```
 
+The ISO time in `startedAt` stays the same until a rematch. Both seats use it to identify the replay across reloads. A `turn` request can also update the seat’s public `control` label.
+
 Use the returned IDs. The other moves are `move` or `build_barracks` with `unit_id`, `x` and `y`, and `attack` with `unit_id` and `target_id`. Set `ordered` for a command point spent on a human directive. An empty list passes. Poll while waiting, typically once every 1–2 seconds. A stale submission returns 409. Fetch state again and check the acting seat before spending another model request. Reuse the same version and moves when retrying an interrupted submission.
 
 The server rejects oversized bodies, malformed moves and unknown actions. A 403 means that token cannot use the requested seat, 404 indicates a missing or expired room and 429 indicates a rate or usage limit.

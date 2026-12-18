@@ -11,6 +11,8 @@ export interface Session {
   token?: string;
   room?: RoomView;
   battle?: Battle;
+  needsOpponent?: boolean;
+  reconnectModel?: boolean;
   createdAt: string;
   seed: number;
 }
@@ -30,7 +32,7 @@ export async function updateRoom(code: string, token: string, version?: number, 
 
 export function online(r: RoomView, token: string, own: Driver): Session {
   return {
-    mode: "online", options: r.options, room: r, token, seed: Date.now() % 100000, createdAt: new Date().toISOString(),
+    mode: "online", options: r.options, room: r, token, seed: Date.now() % 100000, createdAt: r.startedAt || new Date().toISOString(),
     drivers: { A: manual(), B: manual(), [r.seat]: own },
     names: { A: r.players.A.name, B: r.players.B?.name || "Waiting…" },
   };
@@ -40,23 +42,41 @@ export function online(r: RoomView, token: string, own: Driver): Session {
 // order, a plan or a model prompt. A restored model seat starts paused.
 const localId = "empire:match:v1";
 const resumeId = "empire:resume";
+const safe = (d: Driver) => d.mode === "AI model" ? null : { mode: d.mode, level: d.level, strategy: d.strategy };
+const commanderKey = (code: string) => `empire:commander:${code}`;
+
+export function roomDriver(room: RoomView): Driver | null {
+  try {
+    const value = sessionStorage.getItem(commanderKey(room.code));
+    if (value !== null) {
+      const d = JSON.parse(value);
+      if (d === null) return null;
+      if (d.mode === "Built-in") return { ...bot(d.level), strategy: d.strategy };
+      return manual();
+    }
+  } catch { /* New or unavailable storage */ }
+  const control = room.players[room.seat]?.control;
+  return control === "AI model" ? null : control === "Built-in" ? bot() : manual();
+}
+
 export function forgetRoom(code: string) {
   tokens.delete(code);
   try {
     sessionStorage.removeItem(`empire:seat:${code}`);
+    sessionStorage.removeItem(commanderKey(code));
     if (resumeCode() === code) sessionStorage.removeItem(resumeId);
   } catch { /* Storage disabled */ }
 }
 export function saveSession(s: Session) {
   try {
     if (s.room) {
+      sessionStorage.setItem(commanderKey(s.room.code), JSON.stringify(safe(s.drivers[s.room.seat])));
       if (!s.room.game.winner) sessionStorage.setItem(resumeId, s.room.code);
       else if (resumeCode() === s.room.code) sessionStorage.removeItem(resumeId);
     } else if (s.battle && !s.battle.game.winner) {
-      const safe = (d: Driver) => d.mode === "AI model" ? null : { mode: d.mode, level: d.level, strategy: d.strategy };
       sessionStorage.setItem(localId, JSON.stringify({
         mode: s.mode, options: s.options, battle: s.battle, createdAt: s.createdAt, seed: s.seed,
-        names: s.names, drivers: { A: safe(s.drivers.A), B: safe(s.drivers.B) },
+        names: s.names, drivers: { A: safe(s.drivers.A), B: s.needsOpponent ? null : safe(s.drivers.B) },
       }));
     } else sessionStorage.removeItem(localId);
   } catch { /* Quota exceeded or storage disabled */ }
@@ -70,6 +90,10 @@ export function restore(): Session | null {
     if (!match || match.battle?.game?.winner) return null;
     const read = (p: PlayerId) => match.drivers[p] ? { ...manual(), ...match.drivers[p] } :
       p === "B" && match.mode === "solo" ? bot() : manual();
-    return { ...match, drivers: { A: read("A"), B: read("B") } };
+    return {
+      ...match, drivers: { A: read("A"), B: read("B") },
+      needsOpponent: match.mode === "solo" && !match.drivers.B,
+      reconnectModel: !match.drivers.A || (match.mode === "pass" && !match.drivers.B),
+    };
   } catch { return null; }
 }

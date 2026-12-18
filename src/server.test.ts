@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { newToken, type RoomView } from "./arena/protocol.ts";
 import { createApi } from "./server/api.ts";
-import { LocalStore } from "./server/store.ts";
+import { LocalStore, readForUpdate } from "./server/store.ts";
 
 const origin = "https://arena.example";
 const personal = "personal-placeholder";
@@ -148,4 +148,34 @@ test("errors redact credentials and unsupported model output leaves the player i
     assert.equal(response.status,502);
     assert.ok(!(await response.text()).includes(personal));
   }
+});
+
+test("room writes use strong validators, refresh weak downloads and cannot overwrite an intervening turn",async () => {
+  const noLookup = async (): Promise<string> => assert.fail("unexpected metadata lookup");
+  assert.equal(await readForUpdate(async () => null, noLookup), null);
+  const plain = {etag:'"first"',value:1};
+  assert.deepEqual(await readForUpdate(async () => plain, noLookup), plain);
+  const calls: string[] = [];
+  let version = 1;
+  const compressed = async () => {
+    calls.push("read");
+    return {etag:'W/"weak"',value:version};
+  };
+  const fresh = await readForUpdate(compressed, async () => {
+    calls.push("head");
+    version = 2;
+    return '"second"';
+  });
+  assert.deepEqual(calls, ["read","head","read"]);
+  assert.deepEqual(fresh, {etag:'"second"',value:2});
+  await assert.rejects(readForUpdate(compressed, async () => ""), /Missing write validator/);
+  const store = new LocalStore();
+  await store.save("room", 2);
+  const before = (await store.read("room"))!;
+  const race = await readForUpdate(compressed, async () => {
+    await store.save("room", ++version, before.etag);
+    return before.etag;
+  });
+  assert.equal(await store.save("room", 999, race!.etag), false);
+  assert.equal((await store.read("room"))?.value, 3);
 });

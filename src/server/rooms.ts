@@ -8,6 +8,7 @@ interface Player extends Seat { digest: string }
 interface Room {
   version: number;
   match: number;
+  startedAt: string;
   expires: number;
   players: { A: Player; B: Player | null };
   battle: Battle;
@@ -32,7 +33,7 @@ const publicSeat = ({ name, control }: Player): Seat => ({ name, control });
 function view(r: Room, code: string, seat: PlayerId): RoomView {
   const { version, match, expires, rematch, players } = r;
   return {
-    version, match, expires, rematch, code, seat,
+    version, match, expires, rematch, code, seat, startedAt: r.startedAt,
     players: { A: publicSeat(players.A), B: players.B && publicSeat(players.B) },
     ...position(r.battle, seat),
   };
@@ -45,7 +46,7 @@ export async function roomRequest(store: Store, d: Record<string, unknown>, auth
     const options = parseOptions(d.options);
     if (!options) throw new ApiError(400, "Pick a map and a match length.");
     const room: Room = {
-      version: 1, match: 1, expires: Date.now() + ROOM_LIFETIME, rematch: [],
+      version: 1, match: 1, startedAt: new Date().toISOString(), expires: Date.now() + ROOM_LIFETIME, rematch: [],
       players: { A: player(d.player, digest), B: null }, battle: begin(options),
     };
     for (let i = 0; i < 3; i++) {
@@ -82,6 +83,8 @@ export async function roomRequest(store: Store, d: Record<string, unknown>, auth
       const turn = parseTurn(d.turn);
       if (!turn) throw new ApiError(400, "Invalid turn. Check the moves and try again.");
       if (turn.ordered && !battle.game.players[seat].cp) throw new ApiError(400, "No command points left.");
+      const control = CONTROLS.find(c => c === d.control);
+      if (control) r.players[seat]!.control = control;
       const logs = advance(battle, turn);
       rejected = logs.filter(l => l.result.startsWith("error")).length;
       // Everything necessary for replay is in the move history.
@@ -94,6 +97,7 @@ export async function roomRequest(store: Store, d: Record<string, unknown>, auth
         seat = seat === "A" ? "B" : "A";
         r.battle = begin(battle.options);
         r.match++;
+        r.startedAt = new Date().toISOString();
         r.rematch = [];
       }
     } else throw new ApiError(400, "Unknown room action.");

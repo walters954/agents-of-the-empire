@@ -4,7 +4,7 @@ import { ApiError, CODE, NAME, newToken, normalizeCode, post, prettyCode, type R
 import { $, caps, esc, iconBtn, ready, soundButton, stage, toast } from "./ui.ts";
 import { icon, type Icon } from "./icons.ts";
 import { manual, bot, choices, description, editDriver, tabs, type Driver } from "./commander.ts";
-import { forgetRoom, online, saveKey, seatKey, updateRoom, type Session } from "./session.ts";
+import { forgetRoom, online, roomDriver, saveKey, seatKey, updateRoom, type Session } from "./session.ts";
 
 export type LobbyMode = "solo" | "host" | "join" | "pass";
 type Start = (s: Session) => void;
@@ -194,9 +194,16 @@ export async function resume(code: string, start: Start) {
   try {
     const room = await updateRoom(code, token);
     if (!room || !panel.isConnected) return;
-    const driver = room.players[room.seat]?.control === "Built-in" ? bot() : manual();
-    start(online(room, token, driver));
-    if (room.players[room.seat]?.control === "AI model" && !room.game.winner)
+    if (!room.players.B && room.game.winner) {
+      forgetRoom(code);
+      history.replaceState(null,"","#multi");
+      multiplayer();
+      toast("This invitation was closed. Create a new room to play.");
+      return;
+    }
+    const driver = roomDriver(room);
+    start(online(room, token, driver ?? manual()));
+    if (!driver && !room.game.winner)
       toast("Reconnected in manual mode. Choose your model again to resume AI play.", 6000);
   } catch (error) {
     if (!panel.isConnected) return;
