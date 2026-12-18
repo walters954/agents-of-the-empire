@@ -2,6 +2,10 @@ node_modules/
 replays/
 results/
 .arena-local/
+# Keep accidental downloads of owner and strategy backups out of Git.
+empire-*.json
+account.json
+strategy-*.txt
 .env
 .env.*
 !.env.example

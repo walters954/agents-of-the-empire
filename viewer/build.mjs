@@ -6,12 +6,12 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const files = [
-  "agent.md", "viewer/exhibitions.json", "viewer/replays.html", "viewer/replays.css", "viewer/replays.js", "viewer/events.js", "viewer/sound.js",
+  "agent.md", "llms.txt", "openapi.json", "viewer/docs.html", "viewer/docs.css", "viewer/exhibitions.json", "viewer/replays.html", "viewer/replays.css", "viewer/replays.js", "viewer/events.js", "viewer/sound.js",
   "docs/style-options.html", "docs/style-options.js",
 ];
 export const folders = ["viewer/assets", "viewer/art"];
 const config = {
-  entryPoints: { game: "viewer/game/index.ts", theme: "viewer/game/game.css", archive: "viewer/game/archive.ts" },
+  entryPoints: { manual: "viewer/game/manual.ts", game: "viewer/game/index.ts", theme: "viewer/game/game.css", archive: "viewer/game/archive.ts" },
   outdir: "dist", format: "esm", bundle: true, splitting: true,
   target: ["es2022", "safari16"], logLevel: "info",
   external: ["/viewer/*", "/fonts/*"],

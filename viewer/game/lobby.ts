@@ -1,7 +1,7 @@
 import { type PlayerId, MAP } from "../../src/rules.ts";
 import { begin, FIELDS, LIMITS, type Field, type Options } from "../../src/arena/match.ts";
 import { ApiError, CODE, NAME, newToken, normalizeCode, post, prettyCode, type RoomView } from "../../src/arena/protocol.ts";
-import { $, caps, esc, iconBtn, ready, soundButton, stage, toast } from "./ui.ts";
+import { $, caps, esc, iconBtn, checkRooms, soundButton, stage, toast } from "./ui.ts";
 import { icon, type Icon } from "./icons.ts";
 import { manual, bot, choices, description, editDriver, tabs, type Driver } from "./commander.ts";
 import { forgetRoom, online, roomDriver, saveKey, seatKey, updateRoom, type Session } from "./session.ts";
@@ -17,14 +17,13 @@ const cliChoices = {
   codex: ["Codex CLI", "--backend codex-cli", "Runs your signed-in Codex CLI. Each turn uses your own plan."],
   claude: ["Claude Code", "--backend claude-cli", "Runs your signed-in Claude Code CLI. Each turn uses your own plan."],
   compatible: ["My model server", "--backend compatible", "Set COMMANDER_MODEL and, if needed, COMMANDER_BASE_URL and COMMANDER_API_KEY in your terminal. The default server is Ollama on localhost."],
-  gateway: ["Your AI Gateway key", "--backend gateway --model anthropic/claude-haiku-4.5", "Set AI_GATEWAY_API_KEY in your terminal. Requests use your Gateway credits."],
 } as const;
 
 export function cliInvite(code: string) {
   if (!CODE.test(code) || !/^https?:\/\/[\w.\-:\[\]]+$/.test(location.origin)) return "";
   return `<details class="cli-invite" data-code="${code}">
     <summary>Join with a CLI commander</summary>
-    <p class="fine">Run this from the <a href="https://github.com/walters954/prompt-commanders#play-from-the-terminal" target="_blank" rel="noopener">game source</a> to take the open seat.</p>
+    <p class="fine">Run this from the <a href="https://github.com/walters954/agents-of-the-empire#join-a-private-room-from-the-terminal" target="_blank" rel="noopener">game source</a> to take the open seat.</p>
     <div class="cli-select">
       <select aria-label="CLI commander">${Object.entries(cliChoices).map(([key,[name]]) =>
         `<option value="${key}">${esc(name)}</option>`).join("")}</select>
@@ -89,7 +88,7 @@ export function multiplayer() {
     </div><p class="error" hidden id="server-error">Online rooms are unavailable here. You can still play on one device.</p>`, "multi-lobby");
   for (const kind of ["host", "join", "pass"]) $("#" + kind).onclick = () => go(kind);
   const error = $("#server-error");
-  ready.then(() => { error.hidden = caps.rooms; });
+  checkRooms().then(() => { error.hidden = caps.rooms; });
 }
 
 export function previewMap(field: Field) {
@@ -157,8 +156,8 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
     const c = $("#control-" + p);
     const d = drivers[p];
     const foe = mode === "solo" && p === "B";
-    const modes: [string, string][] = foe ? [["Built-in","CPU"],["AI model","AI model"]] :
-      [["Manual","Manual"],["Built-in","Built-in"],["AI model","AI model"]];
+    const modes: [string, string][] = foe ? [["Built-in","CPU"]] :
+      [["Manual","Manual"],["Built-in","Built-in"]];
     const skill: [string, string][] = [["easy","Easy"],["medium","Medium"],["hard","Hard"]];
     c.innerHTML = tabs(modes,d.mode, p === "A" ? "Blue control" : "Red control") + (
       foe && d.mode === "Built-in" ? `<div class="skill">${tabs(skill, d.level, "Difficulty")}</div>` :
@@ -169,8 +168,8 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
       controls(p);
     }, foe);
     choices<Driver["mode"]>(`#control-${p} > .segmented`, m => {
-      if (m === "AI model") { controls(p); void edit({ ...d, mode: m, provider: d.mode === m ? d.provider : "gateway" }); }
-      else { drivers[p] = m === "Built-in" ? bot(d.level) : manual(); controls(p); }
+      drivers[p] = m === "Built-in" ? bot(d.level) : manual();
+      controls(p);
     });
     if (foe && d.mode === "Built-in") choices(`#control-${p} .skill`, (level: Driver["level"]) => d.level = level);
     if ($(".edit-driver", c)) $(".edit-driver", c).onclick = () => edit(d);
@@ -265,7 +264,8 @@ export async function resume(code: string, start: Start) {
       return;
     }
     const driver = roomDriver(room);
-    start(online(room, token, driver ?? { ...manual(), mode:"AI model" }));
+    if(!driver)throw new Error("This legacy model seat is no longer available. Start a new arena battle.");
+    start(online(room, token, driver));
   } catch (error) {
     if (!panel.isConnected) return;
     if (error instanceof ApiError && [403,404].includes(error.status)) forgetRoom(code);

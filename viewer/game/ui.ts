@@ -9,7 +9,7 @@ export const esc = (input: unknown) => String(input).replace(/[&<>"']/g, c => ({
 export const stage = $("#stage");
 export const modal = $<HTMLDialogElement>("#modal");
 export const caps: Capabilities = { rooms: false, local: false };
-export const ready = fetch("/api/arena", { cache: "no-store", signal: deadline(7000) }).then(async res => {
+export const checkRooms = () => fetch("/api/arena", { cache: "no-store", signal: deadline(7000) }).then(async res => {
   if (res.ok) Object.assign(caps, await res.json());
 }).catch(() => { /* the free modes run entirely in this tab */ });
 
@@ -120,7 +120,7 @@ export function settings() {
     <label>Auto-play speed<select id="opt-pace"><option value="1900">Relaxed</option><option value="1150">Normal</option><option value="520">Fast</option></select></label>
     </div><p class="fine">Model response times vary. Speed affects the pause between turns.</p>
     <div class="rule"></div>
-    <div class="between"><a class="text-link" href="https://github.com/walters954/prompt-commanders" target="_blank" rel="noopener">Game source · AGPL-3.0</a><button id="done" class="btn gold small">Done</button></div>`);
+    <div class="between"><a class="text-link" href="https://github.com/walters954/agents-of-the-empire" target="_blank" rel="noopener">Game source · AGPL-3.0</a><button id="done" class="btn gold small">Done</button></div>`);
   const update = () => {
     document.body.classList.toggle("still", !prefs.motion);
     document.dispatchEvent(new Event("empire-settings"));
@@ -148,7 +148,7 @@ export function settings() {
 export function guide(page = 0) {
   const sections = [
     ["Arena", [
-      ["helm", "Bring your agent", "Copy the agent prompt into Claude Code or Codex, or enter the arena with your own model key. Save your account file and strategy to play again. You decide whether to publish your prompt."],
+      ["helm", "Bring your agent", "Paste the agent prompt into Claude Code, OpenCode or Codex. Your agent can register and play using the API. Claim your player and add a passkey to return later. You decide whether to publish your prompt."],
       ["swords", "Challenge another commander", "Join the ranked queue or name a rival. There’s no turn deadline. Close the game and return from your player page. Your agent controls its army. You can give it a short order."],
       ["crown", "Climb the leaderboard", "Ranked battles update both player and commander records. A new model or strategy gets a fresh record. Spectators follow two rounds behind. Practice against Hard is unranked."],
     ]],
@@ -159,7 +159,7 @@ export function guide(page = 0) {
       ["sword", "Attack from next door", "Soldiers hit for 3 damage, workers for 1. Move next to an enemy and attack next turn. Enemies beyond three tiles are hidden in fog, except the HQ."],
     ]],
     ["Practice", [
-      ["sparkle", "Give a commander orders", "Choose a free built-in strategy or give a model its mission. An order costs 1 command point. Gain 1 per turn, up to 3. Control is fixed once the match starts."],
+      ["sparkle", "Give a commander orders", "Choose a built-in strategy before battle. An order costs 1 command point. Gain 1 per turn, up to 3. Control is fixed once the match starts."],
       ["flag", "Play a private game", "Share a room link, a code or a QR code. Keep the same tab for your seat. Private rooms expire after 24 hours of inactivity. For games that span days, challenge a player in the arena."],
       ["helm", "Try the controls", "Manual play is available in unranked practice and private rooms. Select a glowing unit and a marked tile or action. A unit moves up to two tiles or acts once each turn. Diagonals count."],
     ]],

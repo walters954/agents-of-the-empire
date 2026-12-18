@@ -22,7 +22,7 @@ export const hash = (x: string) => createHash("sha256").update(x).digest("hex");
 
 function player(data: unknown, digest: string): Player {
   const control = CONTROLS.find(c => object(data) && data.control === c);
-  if (!control) throw new ApiError(400, "Choose how to command your army.");
+  if (!control || control==="AI model") throw new ApiError(400, "Choose how to command your army.");
   if (!object(data) || typeof data.name !== "string" || !NAME.test(data.name.trim()))
     throw new ApiError(400, "Use a name with 1–22 letters, numbers, spaces or . _ ' -");
   return { name: data.name.trim(), control, digest };

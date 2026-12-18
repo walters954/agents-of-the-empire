@@ -136,8 +136,6 @@
 .cli-invite a { color: var(--gold); text-decoration: underline; }
 .cli-invite b { color: #edf0ff; font-weight: 570; }
 
-.catalog { color: #ffda88; font-weight: 600; font-size: 13px; width: fit-content; margin-top: -5px; }
-.catalog:hover { text-decoration: underline; }
 
 .tactics, .model-access { display: grid; min-width: 0; align-content: start; gap: 12px; }
 @media (min-width:700px) {

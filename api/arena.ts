@@ -1,14 +1,16 @@
 /// <reference types="node" />
 
 import { createApi } from "../src/server/api.ts";
-import { blobStore } from "../src/server/store.ts";
+import { waitUntil } from "@vercel/functions";
+import { observer } from "../src/server/traffic.ts";
+import { gameStore } from "../src/server/runtime.ts";
 
-const connected = process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID;
-const arena = createApi(connected ? blobStore : null);
-
+const arena = createApi(gameStore);
+const observe=observer(gameStore,waitUntil);
+const handle=observe("arena",arena);
 export default {
   fetch(request: Request) {
     const ip = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    return arena(request, ip);
+    return handle(request,ip);
   },
 };

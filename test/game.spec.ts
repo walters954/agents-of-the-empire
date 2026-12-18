@@ -369,93 +369,26 @@ test("lost HTTP replies can be recovered without losing the guest, changing a co
   } finally { await guest.close(); }
 });
 
-test("a saved AI opponent requires reconnection and cannot become a CPU or manual player",async ({page})=>{
-  const queries: string[] = [];
-  await page.route("**/api/arena",async route=>{
-    if (route.request().method() === "GET") return route.fulfill({json:{rooms:true,sharedModel:null,local:false}});
-    queries.push(route.request().postDataJSON().op);
-    return route.fulfill({status:502,json:{error:"Unexpected model call"}});
+test("practice and private rooms never ask for a provider key or switch modes in play",async ({page})=>{
+  const requests:string[]=[];
+  await page.route("**/api/arena",route=>{
+    if(route.request().method()!=="GET")requests.push(route.request().postDataJSON().op);
+    return route.fulfill({json:{rooms:true,local:false,sharedModel:"legacy/test"}});
   });
-  await page.goto("/#solo");
-  await click(page,'#control-A [data-option="Manual"]');
-  await click(page,'#control-B [data-option="AI model"]');
-  await page.locator("#key").fill("temporary-test-key");
-  await page.locator("#mission").fill("Secure the crystal");
-  await click(page,'#commander-form [type="submit"]');
-  await click(page,"#begin");
-  await page.reload();
-  await click(page,"#gather");
-  await click(page,"#end");
-  await expect(page.locator("#reconnect-ai")).toBeVisible();
-  await page.reload();
-  await click(page,"#reconnect-ai");
-  await expect(page.locator("#key")).toHaveValue("");
-  await expect(page.locator("#mission")).toHaveValue("");
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#free-opponent,#switch,#fallback")).toHaveCount(0);
-  await expect(page.locator("#reconnect-ai")).toBeEnabled();
-  expect(queries).toEqual([]);
-});
-
-test("API keys stay out of storage and replay data, and a rejected model call can be retried",async ({page})=>{
-  const sent:Record<string,unknown>[] = [];
-  const key = "placeholder-personal-key";
-  const mission = "Hunt the farthest ore";
-  await page.route("**/api/arena",async route=>{
-    if (route.request().method()==="GET")
-      return route.fulfill({json:{rooms:true,local:false,sharedModel:null}});
-    const data = route.request().postDataJSON();
-    expect(data.op).toEqual("model");
-    sent.push(data);
-    if (sent.length===1) return route.fulfill({status:502,json:{error:"Provider unavailable"}});
-    return route.fulfill({json:{actions:[{type:"gather",unit_id:"Aw2"}],plan:"private plan",thoughts:"Mine."}});
-  });
-  await page.goto("/#solo");
-  await click(page,'#control-A [data-option="AI model"]');
-  await expect(page.locator('#provider option[value="shared"]')).toHaveCount(0);
-  await expect(page.locator('#gateway-models option[value="google/gemini-2.5-flash-lite"]')).toHaveCount(1);
-  await page.locator("#provider").selectOption("openai");
-  await page.locator("#key").fill(key);
-  await page.locator("#mission").fill(mission);
-  await click(page,'#commander-form button[type="submit"]');
-  await expect(page.locator("#key")).toHaveCount(0);
-  await expect(page.locator("#modal")).not.toBeVisible();
-  await click(page,"#begin");
-  await expect(page.locator(".cost-note")).toContainText("25 paid requests");
-  await page.locator("#custom-order").fill("Defend");
-  await click(page,"#run");
-  await expect(page.locator("#command")).toContainText("Provider unavailable");
-  await click(page,"#retry");
-  await expect(page.locator("#round")).toContainText("Round 2");
-  expect(sent).toHaveLength(2);
-  expect(sent[1]).toMatchObject({key,provider:"openai",order:"Defend",turns:[]});
-  expect(sent[1].mission).toContain(mission);
-  await expect(page.locator(".ore-count b")).toHaveText("12");
-  await page.reload();
-  await expect(page.locator("#controller")).toContainText("AI model");
-  await expect(page.locator("#reconnect-ai")).toBeVisible();
-  await expect(page.locator("#switch,#gather,#free-opponent")).toHaveCount(0);
-  await click(page,"#match-menu");
-  await click(page,"#resign");
-  await click(page,"#confirm");
-  await expect(page.locator("#rematch")).toBeVisible();
-  const saved = await page.evaluate(()=>JSON.stringify({localStorage,sessionStorage,hash:location.hash,dom:document.body.innerHTML}));
-  for (const secret of [key,mission,"private plan"]) expect(saved).not.toContain(secret);
-});
-
-test("a legacy capability cannot expose sponsored access or switch a commander",async ({page})=>{
-  await page.route("**/api/arena",route=>route.fulfill({json:{rooms:true,local:false,sharedModel:"google/test-shared"}}));
-  await page.goto("/#solo");
-  await click(page,'#control-A [data-option="AI model"]');
-  await expect(page.locator("#provider")).toHaveValue("gateway");
-  await expect(page.locator("#key")).toBeVisible();
-  await expect(page.locator("#commander-modes")).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  for (const pageName of ["pass","host","join","solo"]){
+    await page.goto("/#"+pageName);
+    await expect(page.locator("#begin")).toBeVisible();
+    await expect(page.locator('#provider,#key,input[type="password"],[data-option="AI model"]')).toHaveCount(0);
+  }
+  await click(page,'#control-A [data-option="Built-in"]');
   await click(page,"#begin");
   await expect(page.locator("#controller")).toContainText("Locked");
-  await expect(page.locator("#switch,#gather")).toHaveCount(0);
+  await expect(page.locator("#switch,#gather,#free-opponent")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("#controller")).toContainText("Locked");
   await click(page,"#match-menu");
-  await expect(page.locator("#opponent")).toHaveCount(0);
+  await expect(page.locator("#opponent,#reconnect-ai")).toHaveCount(0);
+  expect(requests).toEqual([]);
 });
 
 test("phone, tablet, laptop and large desktop all keep the battlefield and orders in view", async ({page})=>{

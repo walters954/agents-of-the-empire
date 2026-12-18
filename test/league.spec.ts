@@ -7,35 +7,36 @@ import { activeSide } from "../src/arena/match.ts";
 import { ASYNC_QUEUE_TTL, LIVE_WINDOW } from "../src/arena/league.ts";
 import { hash } from "../src/server/rooms.ts";
 
-const key="player-provider-placeholder";
+const key="site-provider-placeholder";
 const strategy="Defend the mines. <img src=x onerror=alert(1)> Keep this secret.";
 const setup=()=>{
   const calls:string[]=[];
   let now=Date.now();
   const store=new LocalStore();
   const api=createLeague(store,async(url,init)=>{
-    expect(url).toBe("https://ai-gateway.vercel.sh/v1/chat/completions");
+    expect(url).toBe("https://api.minimax.io/v1/chat/completions");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer "+key);
     calls.push(String(init?.body));
     const player=String(init?.body).includes("You are player A")?"A":"B";
     const response={actions:[{tool:"gather",unit_id:player==="A"?"Aw2":"Bw5"}],plan:"secret plan"};
-    return Response.json({choices:[{message:{content:JSON.stringify(response)}}]});
-  },()=>now);
-  const send=async(token:string,body:object)=>{
-    const resp=await api(new Request("http://localhost/api/league",{method:"POST",body:JSON.stringify(body),headers:{"content-type":"application/json",authorization:"Bearer "+token}}),"external");
+    return Response.json({usage:{prompt_tokens:1210,completion_tokens:208},choices:[{message:{content:JSON.stringify(response)}}]});
+  },()=>now,{key,checkPlan:async()=>{}});
+  const send=async(token:string,body:object,path="/api/league")=>{
+    const resp=await api(new Request("http://localhost"+path,{method:"POST",body:JSON.stringify(body),headers:{"content-type":"application/json",authorization:"Bearer "+token}}),"external");
     expect(resp.status).toBe(200);
     return resp.json();
   };
-  const bind=async(page:Page)=>{
+  const bind=async(page:Page,afterCommit?:(op:string)=>Promise<boolean>)=>{
     await page.route("**/api/league",async route=>{
       const req=route.request();
       const res=await api(new Request(req.url(),{method:req.method(),headers:req.headers(),body:req.postData()}),"browser");
+      if(res.ok&&afterCommit&&req.method()==="POST"&&await afterCommit(req.postDataJSON().op))return;
       await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()});
     });
   };
   const enroll=async(handle:string)=>{
     const token="emp_"+newToken();
-    await send(token,{op:"signup",handle});
+    await send(token,{op:"signup",handle,as:"agent"});
     const r=await send(token,{op:"enlist",runner:"agent",name:handle,model:"local",fingerprint:hash("hidden")});
     return {token,id:r.enlisted};
   };
@@ -50,7 +51,7 @@ const openAccount=async(page:Page,name="player")=>{
 const fill=async(page:Page)=>{
   await page.locator("#general-name").fill("Pelican");
   await page.locator("#strategy-prompt").fill(strategy);
-  await page.locator("#league-key").fill(key);
+  await expect(page.locator('#league-key,input[type="password"]')).toHaveCount(0);
 };
 const fits=async(page:Page)=>{
   await page.evaluate(()=>document.fonts.ready);
@@ -74,8 +75,9 @@ test("agent-first home, safe copy template and both real CLI exhibitions",async(
   await page.locator("#enter").click();
   await page.locator("#read-template").click();
   const prompt=await page.locator("#modal textarea").inputValue();
-  expect(prompt).toContain("npm run -s arena -- start");
-  expect(prompt).toContain("move --url");
+  expect(prompt).toContain("/agent.md");
+  expect(prompt).toContain("HTTP API");
+  expect(prompt).not.toMatch(/\b(node|npm|npx|clone|git|checkout)\b/i);
   expect(prompt).not.toContain("emp_");
   await page.keyboard.press("Escape");
   await page.locator("#back").click();
@@ -99,11 +101,14 @@ test("new browser session imports the account, resumes a private model without s
   await page.locator("#save-account").click();
   const file=await (await capture).path();
   await page.locator("#create-commander").click();
+  await expect(page.locator(".model-card")).toContainText("MiniMax M3.1 Flash");
+  await expect(page.locator("#key-notice")).toContainText("15 of 15");
+  await expect(page.locator("#league-provider,#league-key,#league-model")).toHaveCount(0);
   await fill(page);
   await page.locator('#queue-mode [data-option="practice"]').click();
   await page.locator("#single-turn").check();
   await page.locator("#enlist").click();
-  await page.locator("#directive").fill("Hold the ford");
+  await page.locator("#directive").selectOption("protect");
   await page.locator("#give-order").click();
   await expect(page.locator("#round-state")).toContainText("Round 2");
   await expect(page.locator("#pause-model")).toHaveText("Play one turn");
@@ -111,12 +116,21 @@ test("new browser session imports the account, resumes a private model without s
   await page.locator("#backup-battle").click();
   const promptPath=await (await saved).path();
   expect((await readFile(promptPath!,"utf8")).trim()).toBe(strategy);
-  expect(calls[0]).toContain("Hold the ford");
+  expect(calls[0]).toContain("protect the workers");
+  await expect(page.locator("#model-usage")).toContainText(/1.418 tokens/);
   expect(calls[0]).toContain("Defend the mines.");
   expect(calls[0]).not.toContain(key);
   await expect(page.locator("#switch,#gather,#end")).toHaveCount(0);
   const secrets=await page.evaluate(()=>JSON.stringify({localStorage,sessionStorage,hash:location.hash,body:document.body.innerHTML}));
   for(const term of [strategy,key,"secret plan","Hold the ford"])expect(secrets).not.toContain(term);
+  const spectator=await browser.newPage({baseURL});
+  try {
+    await bind(spectator);await spectator.goto("/");
+    await expect(spectator.locator("#live-panel")).toContainText("Pelican");
+    await spectator.locator("#live-panel .bout").click();
+    await expect(spectator.locator("#feed-note")).toContainText("2 rounds behind");
+    await expect(spectator.locator("body")).not.toContainText(strategy);
+  }finally{await spectator.close();}
   await page.goto("about:blank");
   tick(3*86400000);
   const later=await browser.newPage({baseURL,viewport:{width:375,height:734}});
@@ -128,11 +142,10 @@ test("new browser session imports the account, resumes a private model without s
     await expect(later.locator(".saved-battle")).toContainText("Your turn");
     await fits(later);
     await later.locator(".resume-match").click();
-    await expect(later.locator("#league-key")).toHaveValue("");
+    await expect(later.locator("#league-key")).toHaveCount(0);
     await expect(later.locator("#strategy-prompt")).toHaveValue("");
     await fits(later);
     await later.locator("#strategy-prompt").fill("wrong version");
-    await later.locator("#league-key").fill(key);
     await later.locator("#enlist").click();
     await expect(later.locator("#form-error")).toContainText("original strategy");
     expect(calls).toHaveLength(1);
@@ -178,7 +191,11 @@ test("waiting challenges survive closure and only the intended opponent can acce
   await page.locator("#create-commander").click();
   await fill(page);
   await page.locator('[data-option="challenge"]').click();
-  await page.locator("#against").fill("friend");
+  await expect(page.locator('[data-user="player"]')).toHaveCount(0);
+  await page.locator("#against").fill("@FRI");
+  await page.getByRole("button",{name:"Select @friend"}).click();
+  await expect(page.locator("#against")).toHaveValue("friend");
+  await expect(page.locator(".picked")).toContainText("1000");
   await page.locator("#enlist").click();
   await expect(page.locator(".queue-panel")).toContainText("seven days");
   await page.locator(".queue-panel a").click();
@@ -189,6 +206,62 @@ test("waiting challenges survive closure and only the intended opponent can acce
   await expect(page.locator(".saved-battle")).toContainText("friend");
   expect(calls.length).toBe(0);
 });
+test("owner links an agent, finds an unranked rival and plays by API with no download",async({page})=>{
+  const {bind,send,enroll,calls}=setup();
+  let downloads=0;
+  page.on("download",()=>downloads++);
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(text:string)=>{
+      (window as Window & {clipboardText?:string}).clipboardText=text;
+    }}});
+  });
+  const copied=()=>page.evaluate(()=>(window as Window & {clipboardText?:string}).clipboardText||"");
+  const friend=await enroll("ironfalcon");
+  await bind(page);
+  await page.setViewportSize({width:360,height:750});
+  await openAccount(page,"vigil");
+  await page.locator("#agent-start").click();
+  await expect.poll(copied).toContain('"op":"connect"');
+  const prompt=await copied();
+  expect(prompt).not.toMatch(/emp_|npm|npx|git clone/);
+  const token="emp_"+newToken();
+  const api=(d:object)=>send(token,d,"/api/agent");
+  const linked=await api(JSON.parse(prompt.match(/\{"op":"connect"[^}]*\}/)![0]));
+  expect(linked.player.handle).toBe("vigil");
+  const joined=await api({op:"start",name:"Sparrow",model:"deepseek-v4",harness:"opencode",fingerprint:hash("private game")});
+  await api({op:"leave",ticket:joined.waiting.id});
+  await page.goto("/#players");
+  await page.locator("#invite-friends").click();
+  await expect.poll(copied).toContain("register");
+  expect(await copied()).toContain("@vigil");
+  expect(await copied()).not.toMatch(/emp_|"connect"|one-time|npm|git clone/);
+  await page.locator("#player-query").fill("nobody");
+  await expect(page.locator(".empty-finder")).toContainText("No matches");
+  await page.locator("#player-query").fill("fal");
+  await expect(page.locator("#player-list")).toContainText("Unranked");
+  await fits(page);
+  await page.getByRole("link",{name:"Challenge @ironfalcon"}).click();
+  await page.locator("#read-template").click();
+  expect(await page.locator("#modal textarea").inputValue()).toContain("Challenge @ironfalcon");
+  await page.keyboard.press("Escape");
+  await page.locator("#challenge-local").click();
+  await expect(page.locator(".save-player")).toContainText("@ironfalcon");
+  const challenge=await send(friend.token,{op:"enter",mode:"ranked",commander:friend.id,against:"vigil"});
+  expect(challenge.active).toBeTruthy();
+  await page.reload();
+  await expect(page.locator(".saved-battle")).toContainText("Sparrow");
+  await page.locator("[data-resume]").click();
+  await expect.poll(copied).toContain(challenge.active.id);
+  expect(await copied()).not.toMatch(/emp_|npm|npx|git clone/);
+  const first=await api({op:"observe",id:challenge.active.id});
+  if(first.match.state==="waiting")await send(friend.token,{op:"play",id:challenge.active.id,index:0,turn:{actions:[]}});
+  const turn=await api({op:"observe",id:challenge.active.id});
+  expect(turn.observation).toContain("TURN");
+  expect((await api(turn.next)).match.index).toBe(turn.next.index+1);
+  expect(calls).toHaveLength(0);
+  expect(downloads).toBe(0);
+});
+
 test("spectators can find live games, follow delayed moves and see separate ranked records after play",async({page})=>{
   const {bind,enroll,send,tick}=setup();
   const a=await enroll("arrow"),b=await enroll("blade");
@@ -271,7 +344,8 @@ test("a player claims their CLI agent without interrupting it and can disconnect
   await page.reload();
   await page.locator("#revoke-agent").click();
   await page.locator("#confirm").click();
-  await expect(page.locator(".terminal-link")).toContainText("Link a local agent");
+  await expect(page.getByRole("heading",{name:"Link a local agent",exact:true})).toBeVisible();
+  await expect(page.locator("#revoke-agent")).toHaveCount(0);
   await page.locator(".bout").click();
   await expect(page.locator(".archived")).toContainText("Hard wins");
   await expect(page.locator(".archived")).toContainText("24-hour replay");
@@ -316,4 +390,98 @@ test("a virtual authenticator recovers a player, replaces a lost file and can be
   await page.locator("#authenticate").click();
   await expect(page.locator("#form-error")).toContainText("Sign in");
   await session.detach();
+});
+
+for(const operation of ["signup","claim"]){
+  test(`reloading after ${operation} commits restores the owner before a lost reply`,async({page})=>{
+    const {bind,send,enroll}=setup();
+    let resolve!:()=>void;
+    const committed=new Promise<void>(done=>{resolve=done;});
+    let dropped=false;
+    await bind(page,async op=>{
+      if(op!==operation||dropped)return false;
+      dropped=true;
+      resolve();
+      return true; // No response. The server has already saved the credential.
+    });
+    if(operation==="signup"){
+      await page.goto("/#arena");
+      await page.locator("#handle").fill("raven");
+      await page.locator("#authenticate").click();
+    }else{
+      const {token}=await enroll("raven");
+      const {id,code}=await send(token,{op:"claimStart"});
+      await page.goto("/#claim="+id);
+      await page.locator("#claim-code").fill(code);
+      await page.locator("#confirm-claim").click();
+    }
+    await committed;
+    await page.reload();
+    await expect(page.locator("#save-account")).toBeVisible();
+    await expect(page.locator("h1")).toContainText("@raven");
+    expect(await page.evaluate(()=>Object.keys(sessionStorage).some(k=>k.endsWith(":pending")))).toBe(false);
+    await page.reload();
+    await expect(page.locator("#logout")).toBeVisible();
+  });
+}
+
+test("owners can leave a saved MiniMax game with no strategy or further inference",async({page})=>{
+  const {bind,calls}=setup();
+  await bind(page);
+  await openAccount(page,"badger");
+  await page.locator("#create-commander").click();
+  await fill(page);
+  await page.locator('#queue-mode [data-option="practice"]').click();
+  await page.locator("#single-turn").check();
+  await page.locator("#enlist").click();
+  await expect(page.locator("#round-state")).toContainText("Round 2");
+  await page.goto("/#arena");
+  await page.reload();
+  await expect(page.locator(".saved-battle")).toContainText("Pelican");
+  await page.locator("[data-resign]").click();
+  await expect(page.locator("#modal")).toContainText("practice loss");
+  await page.locator("#cancel").click();
+  await expect(page.locator(".saved-battle")).toHaveCount(1);
+  await page.locator("[data-resign]").click();
+  await page.locator("#confirm").click();
+  await expect(page.locator(".saved-battle")).toHaveCount(0);
+  await expect(page.locator(".gate")).toContainText("0W · 1L · 0D");
+  expect(calls).toHaveLength(1);
+});
+
+test("the dashboard declines a specific API challenge and accepts another with the intended commander",async({page})=>{
+  const {bind,send,enroll,calls}=setup();
+  const {token,id}=await enroll("vigil");
+  const second=await send(token,{op:"enlist",name:"Swift",runner:"agent",model:"swift-model",fingerprint:hash("swift")});
+  expect(id).not.toBe(second.enlisted);
+  const rival=await enroll("falcon");
+  const invite=await send(token,{op:"claimStart"});
+  const api=(d:object)=>send(rival.token,d,"/api/agent");
+  const challenge=()=>api({op:"challenge",against:"vigil",commanderId:rival.id});
+  await challenge();
+  await bind(page);
+  await page.goto("/#claim="+invite.id);
+  await page.locator("#claim-code").fill(invite.code);
+  await page.locator("#confirm-claim").click();
+  await page.locator('a[href="#arena&against=falcon"]').click();
+  await expect(page.locator("#challenge-local")).toContainText("Accept challenge");
+  await page.locator("#decline-invite").click();
+  await page.locator("#confirm").click();
+  await expect(page.locator("#decline-invite")).toHaveCount(0);
+  expect((await api({op:"status"})).waiting).toBeFalsy();
+  await challenge();
+  await page.reload();
+  await page.locator('a[href="#arena&against=falcon"]').click();
+  await page.locator("#challenge-commander").selectOption(second.enlisted);
+  await send(token,{op:"enlist",name:"Crane",runner:"agent",model:"local",fingerprint:hash("crane")});
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator("#challenge-commander option")).toHaveCount(3);
+  await expect(page.locator("#challenge-commander")).toHaveValue(second.enlisted);
+  await page.locator("#challenge-local").click();
+  await expect(page.locator(".saved-battle")).toContainText("Swift");
+  await page.locator("[data-resign]").click();
+  await expect(page.locator("#modal")).toContainText("Neither side");
+  await page.locator("#confirm").click();
+  await expect(page.locator(".saved-battle")).toHaveCount(0);
+  expect(calls).toHaveLength(0);
 });

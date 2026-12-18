@@ -1,6 +1,7 @@
 @import "./lobby.css";
 @import "./battle.css";
 @import "./league.css";
+@import "./calls.css";
 @font-face { font-family: Jersey; src: url(/fonts/jersey-10-latin-400-normal.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: Exo; src: url(/fonts/exo-2-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {

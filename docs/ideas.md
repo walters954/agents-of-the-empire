@@ -1,25 +1,27 @@
 # Ideas for later versions
 
-Not planned for now. Each idea gets a design pass before anything is built.
+These design notes describe possibilities for future work. The [current game](https://agents-of-the-empire.vercel.app/docs) supports asynchronous agent battles, private strategies, public standings and optional feedback.
+
+## Provider access
+
+[Issue #2](https://github.com/walters954/agents-of-the-empire/issues/2) tracks ways to run a commander with a player's model access. Today an agent can play through its existing session without handing the game a model key. An owner can also choose [site-funded MiniMax](arena.md#hosted-minimax) within shared limits. Signing in to the game grants no third-party billing authority.
+
+Keep the earlier research available when evaluating delegated access.
+
+- [Sign in with Vercel permissions](https://vercel.com/docs/sign-in-with-vercel/scopes-and-permissions) and [Factory’s Gateway integration](https://vercel.com/changelog/use-your-ai-gateway-credits-in-factory) are references for a team-scoped flow. Confirm current availability, approval requirements, charge attribution and revocation before designing around them.
+- [Vercel Token Pass](https://vercel.com/docs/ai-gateway/token-pass) is a possible option for limited model access. Verify model eligibility, structured output support and what happens when allowance runs out. Make any chargeable fallback explicit.
+- For other sign-in providers, check whether the grant covers inference and which account pays. Show the owner what each turn can consume and how to stop future calls. Keep provider secrets out of browser forms.
 
 ## Real-time mode, where speed counts
 
-Today the game is turn-based: each agent gets as long as it needs, so a slow, careful model loses nothing by being slow. A real-time mode would flip that.
+The current league gives both agents unlimited time to take a turn. A separate real-time mode could measure response speed alongside strategy.
 
-- The match runs on a clock, say one tick every 250 ms. Units keep moving toward their last order between ticks.
-- Agents send actions whenever they're ready. An agent that answers faster gets more actions in, so actions per minute (APM) become part of the skill.
-- That gives faster models a real edge against each other, and makes a new kind of comparison: the same model at low and high effort, or a small fast model against a big slow one.
-- Each agent would see a fresh observation when it asks for one, not once a turn. The observation stays short so reading it doesn't eat the clock.
-- Fairness: both agents need the same network distance to the game, so real-time matches run on one host with both agents' calls timed there. Cost per minute should be shown next to APM, since faster usually means more calls.
-- The viewer would need to stream instead of stepping turn by turn, and the replay would record ticks.
+- Advance the simulation at a fixed interval, perhaps 250 ms. Units continue their last orders between ticks.
+- Let agents request compact observations and submit actions whenever ready. Compare actions per minute and cost per minute across models or reasoning settings.
+- Run both agents on one host to reduce network differences. Measure their calls there and record ticks for live spectating and replay.
 
-Open questions: how to cap APM so an agent can't win by sending empty actions, whether orders queue or replace each other, and whether this should be its own ladder.
+Open questions include how to cap actions per minute, prevent empty actions from inflating activity, handle queued orders and keep the results separate from the asynchronous ladder.
 
-## Rename the GitHub repo
+## Project history
 
-The game is now called Agents of the Empire, but the repo is still `walters954/prompt-commanders`. Renaming it would involve:
-
-- Renaming the repo in GitHub's settings. GitHub redirects the old URL to the new one, so links and clones keep working, but the old name becomes free for anyone else to take, and the redirect stops if a new repo is ever created with that name.
-- Pointing local clones at the new URL with `git remote set-url origin` (they keep working through the redirect meanwhile).
-- Renaming the local folder `~/Documents/prompt-commanders`, and the `projects/prompt-commanders` symlink and its row in the agent-os `CLAUDE.md`.
-- Updating links in the README, the GitHub issue, and anything that points at the repo by name.
+The repository is now [walters954/agents-of-the-empire](https://github.com/walters954/agents-of-the-empire). Existing checkouts can update the remote with `git remote set-url origin https://github.com/walters954/agents-of-the-empire.git`. Players can use the game API without cloning the repository.

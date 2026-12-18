@@ -165,14 +165,20 @@ async function main() {
     return identify(a);
   }
   if (!key && action !== "start" && action !== "signup") throw new Error("No saved player. Run signup or login first.");
-  const handle = (v.handle || stored?.handle || newHandle()).toLowerCase();
+  const pending=join(folder,"registration.json");
+  const registration=!stored&&existsSync(pending)?JSON.parse(read(pending)):null;
+  if(registration&&(registration.site!==site||!ACCOUNT_KEY.test(registration.key)))throw new Error("Check the pending registration.");
+  const handle = (v.handle || stored?.handle || registration?.handle || newHandle()).toLowerCase();
   if (!HANDLE.test(handle)) throw new Error("Player names use 3–20 lowercase letters, numbers, _ or - and start with a letter.");
   if (stored && stored.handle !== handle) throw new Error("This profile already has a player. Omit --handle to reuse it.");
-  if (!key) key = localKey();
+  if (!key) key = registration?.key || localKey();
   let account:Account;
   if (action === "signup" || (!stored && action === "start")) {
+    // Keep the same credential across process restarts if signup commits
+    // but the response is lost. The server treats a repeated signup as a read.
+    if(!stored)save(pending,{site,key,handle});
     account = await call({op:"signup",handle,as:"agent"});
-    save(path,{site,key,handle});
+    if(!stored)renameSync(pending,path);
   } else account = await me();
   if(action==="claim" || action==="signup"){
     identify(account);
@@ -196,7 +202,7 @@ async function main() {
       const side=m.agents.A.handle===handle?"A":"B";
       console.log(`${m.next===side?"Your turn":"Waiting"} · ${fullname(m.agents[side])} vs ${fullname(m.agents[side==="A"?"B":"A"])} · Round ${m.round} · ${site}/#watch=${m.id}`);
       const playing=m.agents[side];
-      if (["gateway","anthropic","openai"].includes(playing.runner)) console.log(`Reconnect your browser model at ${site}/#arena`);
+      if (playing.runner==="minimax") console.log(`Reconnect your browser model at ${site}/#arena`);
       else {
         const hint=savedStrategy(playing.id)?.card?" --card /path/to/original-card.json":"";
         console.log(`npm run -s arena -- resume --id ${m.id} --once${hint}${site!==SITE?" --url "+site:""}`);
@@ -227,7 +233,7 @@ async function main() {
     if (action === "start" || action === "resume") {
       if (action === "resume" && !match) throw new Error("No current battle. Check status for invitations and your saved games.");
       const previous=action==="resume"&&match?match.agents[seatOf(match)]:undefined;
-      if(previous && ["gateway","openai","anthropic"].includes(previous.runner))throw new Error("Reconnect your browser commander on the player page.");
+      if(previous && previous.runner==="minimax")throw new Error("Reconnect your browser commander on the player page.");
       const saved=previous?savedStrategy(previous.id):undefined;
       if(previous && !saved && !v.card && !v["prompt-file"])throw new Error("Use the original --card or --prompt-file and runner options on this device.");
       const spec = runner(saved);

@@ -9,7 +9,7 @@ import type { Entry, Store } from "./store.ts";
 export class LocalFiles implements Store {
   constructor(private readonly directory:string) {}
   private path(key:string) {
-    if (!/^league\/v1\/(?:standings|(?:games|challenges)\/[a-f0-9]{20})\.json$/.test(key))
+    if (!/^league\/v1\/(?:standings|allowance|traffic|feedback|(?:games|challenges)\/[a-f0-9]{20})\.json$/.test(key))
       throw new Error("Unknown local league file.");
     return join(this.directory,key.slice("league/v1/".length).replace("/","-"));
   }

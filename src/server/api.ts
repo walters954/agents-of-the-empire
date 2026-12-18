@@ -1,6 +1,5 @@
 import { object } from "../arena/match.ts";
 import { ApiError, type Capabilities } from "../arena/protocol.ts";
-import { modelTurn } from "./ai.ts";
 import { roomRequest } from "./rooms.ts";
 import type { Store } from "./store.ts";
 
@@ -40,8 +39,8 @@ export function throttle() {
   return (ip: string, op: unknown) => {
     const now = Math.floor(Date.now() / 60000);
     if (now !== minute) { buckets.clear(); minute = now; }
-    const kind = op === "signup" || op==="loginOptions" || op==="registerOptions" ? "create" :
-      op === "claimStart" || op === "claim" || op === "claimInfo" ? "claim" :
+    const kind = op === "signup" || op==="start" || op==="register" || op==="challenge" || op==="loginOptions" || op==="registerOptions" ? "create" :
+      op === "claimStart" || op === "claim" || op === "claimInfo" || op === "linkAgent" || op === "connect" ? "claim" :
       op === "think" ? "model" : op === "create" || op === "join" || op === "model" ? op : "room";
     const k = `${ip}/${kind}`;
     const used = (buckets.get(k) || 0) + 1;
@@ -51,7 +50,7 @@ export function throttle() {
   };
 }
 
-export function createApi(store: Store | null, local = false, request = fetch) {
+export function createApi(store: Store | null, local = false) {
   const limit = throttle();
   const config: Capabilities = { rooms: !!store, local };
   return async function handle(req: Request, ip: string) {
@@ -63,12 +62,12 @@ export function createApi(store: Store | null, local = false, request = fetch) {
       const d = await payload(req);
       const auth = req.headers.get("authorization");
       limit(ip, d.op);
-      if (d.op === "model") return send(await modelTurn(d, auth, store, request));
+      if (d.op === "model" || d.provider!==undefined || d.key!==undefined) throw new ApiError(400,"Model keys are not accepted. Play with your own agent in the arena.");
       if (!store) throw new ApiError(503, "Room storage isn’t available. You can still play locally.");
       return send(await roomRequest(store, d, auth));
     } catch (error) {
       if (error instanceof ApiError) return send({ error: error.message }, error.status);
-      // Provider errors can include headers and user content. Never echo or log them.
+      // Never echo unexpected errors or private content.
       return send({ error: "Game service is temporarily unavailable. Please retry." }, 503);
     }
   };

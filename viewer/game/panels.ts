@@ -42,7 +42,7 @@ export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId
     const workers = units.filter(u => u.kind === "worker").length;
     const enemy = me !== p && !finished && !watching;
     const role = s.mode === "pass" ? "Player " + (p === "A" ? 1 : 2) : me === p ? "You" : s.room ? "Opponent" :
-      s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : s.drivers.B.key ? "AI · Your key" : "AI · Paused";
+      `CPU · ${s.drivers.B.level}`;
     return `<div class="inset team ${p} ${p===actor && !finished ? "turn" : ""}">
       <div class="team-inner">${portrait(p)}<div class="team-name"><span>${esc(role)}</span>
         <h3 title="${esc(s.names[p])}">${esc(s.names[p])}</h3>
@@ -77,7 +77,7 @@ export function status(s: Session, state: GameState, me: PlayerId, headline: str
       </dl>
       <p>Destroy the other HQ to win immediately. Otherwise, the higher score wins after round ${s.options.rounds}.</p>
       <p class="fine">${icon("ore",17)} Units and barracks are worth their ore cost while they survive.</p>
-      <p class="fine">${icon("bolt",15)} Spend command points on orders for a CPU or model. Gain 1 per turn, up to ${RULES.cpMax}.</p>
+      <p class="fine">${icon("bolt",15)} Spend command points on orders for a CPU. Gain 1 per turn, up to ${RULES.cpMax}.</p>
       <button class="btn gold full" id="close-score">Return to battle</button>`,"score-details");
     $("#close-score").onclick = () => modal.close();
   };
@@ -212,20 +212,18 @@ export function reviewPlan(actions: Action[], before: GameState, after: GameStat
 export function driveBar(d: Driver) {
   return `<div class="driver" id="controller" title="Fixed for this battle">
     ${icon(d.mode === "Manual" ? "helm" : "sparkle", 23)}
-    <span>${d.mode === "Manual" ? "Manual" : esc(description(d) || "AI model")}</span>
+    <span>${d.mode === "Manual" ? "Manual" : esc(description(d))}</span>
     <small>Locked</small>
   </div>`;
 }
 
-export function automated(d: Driver, cp: number, auto: boolean, order: string, notice: string, watching: boolean, usage: string) {
-  const model = d.mode === "AI model";
+export function automated(cp: number, auto: boolean, order: string, notice: string, watching: boolean) {
   return `<div class="commander-orders">
     <h3>Commander orders</h3>
-    <div class="order-options">${[["attack","Attack"],["defend","Defend"],[model ? "Regroup" : "auto",model ? "Regroup" : "Reset"]].map(([v,name]) =>
+    <div class="order-options">${[["attack","Attack"],["defend","Defend"],["auto","Reset"]].map(([v,name]) =>
       `<button class="chip" data-order="${v}" aria-pressed="${v === order}" ${cp ? "" : "disabled"}>${name}</button>`).join("")}
-    </div>${model ? `<input id="custom-order" aria-label="Order for your commander" placeholder="Or write an order…" maxlength="160" value="${esc(order)}" ${cp ? "" : "disabled"}>` : ""}
+    </div>
     <p class="fine">${order ? "Queued · costs 1 CP" : "Optional · 1 CP per order"}</p>
-    ${usage ? `<p class="fine cost-note">${esc(usage)}</p>` : ""}
     ${watching ? `<p class="spectator fine">Spectator view · Both commanders still play through fog.</p>` : ""}
     ${notice ? `<p class="tip">${esc(notice)}</p>` : ""}
   </div>
@@ -307,7 +305,7 @@ export function matchMenu(s: Session, me: PlayerId, resign: () => void, watching
     <button class="btn" id="menu-home">Save &amp; exit</button>
     <button class="text-link" id="resign">Resign match</button>
     </div><p class="fine">${s.room ? "Return in this tab within 24 hours. The other player can keep playing their turn." :
-      "Save & exit keeps completed turns in this tab. Reconnect any AI models when you return."}</p>`);
+      "Save & exit keeps completed turns in this tab."}</p>`);
   $("#resume-game").onclick = () => modal.close();
   $("#menu-home").onclick = () => { modal.close(); location.hash = ""; };
   $("#resign").onclick = resign;

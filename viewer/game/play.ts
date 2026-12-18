@@ -2,13 +2,13 @@ import { RULES, type PlayerId } from "../../src/rules.ts";
 import { applyAction, type Action, type GameState } from "../../src/sim.ts";
 import { activeSide, advance, begin, position, resign, type Archive, type Position, type Turn } from "../../src/arena/match.ts";
 import { ApiError, deadline, post, prettyCode, type RoomView } from "../../src/arena/protocol.ts";
-import type { Proposal } from "../../src/arena/commander.ts";
+import { propose, type Proposal } from "../../src/arena/commander.ts";
 import { sfx } from "../sound.js";
 import { $, confirmAction, dialog, esc, guide, modal, prefs, toast } from "./ui.ts";
 import { icon } from "./icons.ts";
 import { Board } from "./board.ts";
 import { keyOf, pieceAt, pieces, readyUnits, targets } from "./tiles.ts";
-import { bot, editDriver, makeBot, suggest, type Driver } from "./commander.ts";
+import { bot, makeBot } from "./commander.ts";
 import { go, portrait } from "./lobby.ts";
 import { remember } from "./archive.ts";
 import { forgetRoom, saveSession, updateRoom, type Session } from "./session.ts";
@@ -51,7 +51,6 @@ class Match {
   private resultTimer = 0;
   private missed = 0;
   private lifetime = new AbortController();
-  private model?: AbortController;
   private revision = 0;
 
   constructor(private s: Session) { this.cpu = this.makeCommanders(); }
@@ -87,7 +86,6 @@ class Match {
     this.stopped = true;
     this.revision++;
     this.lifetime.abort();
-    this.model?.abort();
     clearTimeout(this.stepTimer);
     clearTimeout(this.pollTimer);
     clearTimeout(this.newsTimer);
@@ -96,12 +94,7 @@ class Match {
     toast("");
   }
   private visibility = () => {
-    if (document.hidden && (this.s.drivers[this.me].mode === "AI model" ||
-        (this.s.mode === "solo" && this.s.drivers.B.mode === "AI model"))) {
-      clearTimeout(this.stepTimer);
-      this.auto = false;
-      if (this.board) this.render();
-    }
+    if (document.hidden)clearTimeout(this.stepTimer);
     if (!document.hidden) {
       this.reconnect();
       this.schedule();
@@ -187,7 +180,7 @@ class Match {
     const me = this.me, game = this.game;
     const end = !!this.pos.game.winner;
     const name = this.s.names[this.actor];
-    const headline = end ? "Match over" : this.busy ? this.model ? "Thinking…" : "Sending…" :
+    const headline = end ? "Match over" : this.busy ? "Sending…" :
       this.mine ? this.s.mode === "pass" ? `Player ${me === "A" ? 1 : 2}’s turn` : "Your turn" : "Enemy turn";
     document.title = `${headline} · Round ${game.turn} · Agents of the Empire`;
     panel.teams(this.s, game, me, this.actor,end,this.watching);
@@ -204,13 +197,11 @@ class Match {
       return;
     }
     const bar = panel.driveBar(driver);
-    const actor = this.s.drivers[this.actor];
-    const personal = (this.mine || this.s.mode === "solo") && actor.mode === "AI model";
     if (this.blocked) {
       el.innerHTML = bar + `<p class="error" role="alert">${esc(this.blocked)}</p><div class="commit">
         <button class="btn gold" id="retry">Retry</button>
         ${this.pending && driver.mode === "Manual" ? '<button class="btn" id="edit-orders">Edit orders</button>' :
-          personal && !this.pending ? '<button class="btn" id="reconnect-ai">Check key</button>' : ""}</div>`;
+          ""}</div>`;
       $("#retry").onclick = () => {
         this.blocked = "";
         if (this.pending) void this.submit(this.pending);
@@ -221,29 +212,21 @@ class Match {
         this.pending = undefined;
         this.render();
       };
-      if ($("#reconnect-ai")) $("#reconnect-ai").onclick = () => this.edit(this.actor);
-    } else if (personal && !actor.key) {
-      el.innerHTML = bar + `<div class="complete"><h3>Reconnect ${esc(name)}</h3>
-          <p class="fine">Your API key and mission were cleared when you left. Enter them again to resume.</p>
-        </div><button class="btn gold full" id="reconnect-ai">Reconnect model</button>`;
-      $("#reconnect-ai").onclick = () => this.edit(this.actor);
     } else if (this.busy || !this.mine) {
-      const info = this.busy ? this.model ? "Commander is deciding…" : "Resolving orders…" :
+      const info = this.busy ? "Resolving orders…" :
         this.s.room ? "Waiting for orders…" : "Preparing a move…";
       el.innerHTML = bar + `<div class="thinking">${portrait(this.actor)}
         <div><h3>${esc(name)}</h3><p class="fine">${info}</p></div></div>
         <div class="commit">
-         ${this.model ? '<button class="btn" id="stop-model">Cancel request</button>' : ""}
          ${this.auto ? `<button class="btn" id="pause">${icon("pause")} Pause</button>` : ""}
         </div>`;
-      if ($("#stop-model")) $("#stop-model").onclick = () => this.model?.abort();
       if ($("#pause")) $("#pause").onclick = () => { this.auto = false; this.render(); this.schedule(); };
     } else if (this.manual) {
       el.innerHTML = panel.directPanel(bar, this.actions.length, !!game.winner);
       panel.selection(game,me,this.unit,this.legal,this.building,this.hint);
       this.bindActions();
     } else {
-      el.innerHTML = bar + panel.automated(driver,game.players[me].cp,this.auto,this.orders[me],this.reports[me],this.watching,this.modelUsage());
+      el.innerHTML = bar + panel.automated(game.players[me].cp,this.auto,this.orders[me],this.reports[me],this.watching);
       this.bindOrders();
     }
     // The command panel is replaced as the selection changes. Leave a
@@ -254,20 +237,6 @@ class Match {
       if (next && !next.matches(":disabled")) next.focus({ preventScroll:true });
       else if (this.manual) this.board.focusSelected();
     }
-  }
-
-  private modelUsage() {
-    let personal = 0;
-    for (let i=this.pos.index; i<this.s.options.rounds*2; i++) {
-      const p = activeSide(i);
-      if (this.s.mode !== "solo" && p !== this.me) continue;
-      const d = this.s.drivers[p];
-      if (d.mode !== "AI model") continue;
-      personal++;
-    }
-    const parts: string[] = [];
-    if (personal) parts.push(`Auto-play can use up to ${personal} paid request${personal === 1 ? "" : "s"}.`);
-    return parts.join(" ");
   }
 
   private bindActions() {
@@ -300,18 +269,6 @@ class Match {
         this.schedule();
       };
     }
-    const input = $<HTMLInputElement>("#custom-order");
-    if (input) input.oninput = () => {
-      this.orders[me] = input.value.trim();
-      if (this.auto) {
-        this.auto = false;
-        clearTimeout(this.stepTimer);
-        $("#auto").innerHTML = icon("play") + " Auto-play";
-        $<HTMLButtonElement>("#run").disabled = false;
-      }
-      for (const btn of document.querySelectorAll("[data-order]")) btn.setAttribute("aria-pressed","false");
-      $(".commander-orders .fine").textContent = this.orders[me] ? "Queued · costs 1 CP" : "Optional · 1 CP per order";
-    };
   }
 
   private pick(k: number) {
@@ -391,8 +348,7 @@ class Match {
     if (!this.manual || this.game.winner) return;
     const cpu = makeBot(bot(),this.s.seed);
     const draft = this.game;
-    const answer = await suggest(bot(), { ...this.pos,game:draft },cpu,this.s.battle ?? null,
-      this.s.token,"","",this.lifetime.signal);
+    const answer = await propose(cpu,{...this.pos,game:draft});
     if (this.stopped || draft !== this.game) return;
     if (!answer.actions.length) { toast("No remaining moves to suggest."); return; }
     this.queue(answer.actions);
@@ -405,38 +361,12 @@ class Match {
     else send();
   }
 
-  private edit(p: PlayerId) {
-    if (this.busy || this.pending || this.s.drivers[p].mode !== "AI model") return;
-    this.auto = false;
-    clearTimeout(this.stepTimer);
-    void editDriver(this.s.drivers[p], next => {
-      if (!this.stopped && !this.pos.game.winner && next.mode === "AI model") this.change(next,p);
-    },p !== this.me);
-    modal.addEventListener("close", () => {
-      if (this.stopped) return;
-      this.render();
-      this.schedule();
-    },{once:true});
-  }
-
-  private change(next: Driver,p: PlayerId) {
-    this.auto = false;
-    this.s.drivers[p] = next;
-    saveSession(this.s);
-    this.cpu[p] = makeBot(next,this.s.seed);
-    this.orders[p] = this.notes[p] = this.reports[p] = "";
-    this.blocked = "";
-    this.pending = undefined;
-    if (p === this.me && (next.mode !== "Manual" || !this.actions.length)) this.sync(false);
-    else { this.render(); this.schedule(); }
-  }
-
   private schedule() {
     clearTimeout(this.stepTimer);
     if (this.stopped || !this.board || this.pos.game.winner || this.blocked || this.busy || this.pending) return;
     const foe = !this.mine && this.s.mode === "solo";
     if (!foe && !(this.mine && this.auto && !this.manual)) return;
-    if (this.s.drivers[this.actor].mode === "AI model" && (document.hidden || !this.s.drivers[this.actor].key)) return;
+    if(document.hidden)return;
     const ms = foe && !this.auto ? Math.min(875,prefs.pace) : prefs.pace;
     this.stepTimer = window.setTimeout(() => {
       if (modal.open) { this.schedule(); return; }
@@ -447,29 +377,24 @@ class Match {
   private async runDriver() {
     if (this.busy || this.pos.game.winner || this.stopped || (!this.mine && this.s.mode !== "solo")) return;
     const p = this.actor, driver = this.s.drivers[p];
-    if (driver.mode === "Manual" || (driver.mode === "AI model" && (document.hidden || !driver.key))) return;
+    if (driver.mode === "Manual") return;
     clearTimeout(this.stepTimer);
     const order = this.orders[p];
     this.busy = true;
-    const model = this.model = driver.mode === "AI model" ? new AbortController() : undefined;
     const generation = this.revision;
-    if (model) this.render();
     const input = this.s.battle ? position(this.s.battle,p) : this.pos;
     let proposed: Proposal;
     try {
-      proposed = await suggest(driver,input,this.cpu[p],this.s.battle ?? null,this.s.token,order,this.notes[p],
-        model ? deadline(44_000,model.signal) : this.lifetime.signal);
+      proposed = await propose(this.cpu[p],input,this.notes[p],order);
     } catch (error) {
       if (generation !== this.revision || this.stopped) return;
       this.busy = this.auto = false;
-      this.model = undefined;
-      this.blocked = model?.signal.aborted ? "Request canceled. The provider may already have counted this turn." : message(error);
+      this.blocked = message(error);
       this.render();
       this.reconnect();
       return;
     }
     if (generation !== this.revision || this.stopped) return;
-    this.model = undefined;
     this.busy = false;
     this.notes[p] = proposed.plan;
     this.reports[p] = proposed.thoughts + (proposed.rejected ? ` · ${proposed.rejected} blocked` : "");
@@ -645,12 +570,10 @@ class Match {
     }
   }
   private async forfeit() {
-    if (this.busy && !this.model) { toast("Finish sending your turn first."); return; }
+    if (this.busy) { toast("Finish sending your turn first."); return; }
     clearTimeout(this.stepTimer);
     this.auto = false;
     this.revision++;
-    this.model?.abort();
-    this.model = undefined;
     this.busy = true;
     if (this.s.room) {
       try {

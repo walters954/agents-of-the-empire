@@ -1,24 +1,26 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { ApiError } from "../arena/protocol.ts";
 import {
-  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, LIVE_WINDOW, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, RUNNERS, START_RATING,
-  games, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Identity,
-  type MatchSummary, type Owner, type Profile, type RecordLine, type Standing, type Ticket,
+  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, RUNNERS, START_RATING,
+  games, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
+  type MatchSummary, type ModelStanding, type Owner, type Profile, type RecordLine, type Standing, type Ticket,
 } from "../arena/league.ts";
 import { hash } from "./rooms.ts";
 import type { Store } from "./store.ts";
 
-interface Entry {
+export interface Entry {
   // A private strategy stays on the participant's machine. The digest
   // identifies a revision and prevents substituting text when publishing.
   data: Commander;
   fingerprint: string;
   prompt?: string;
 }
-interface Member {
+type Handoff = {id:string; digest:string; until:number; attempts:number};
+export interface Member {
   tokenHash?: string;
   agentHash?: string;
-  claim?: {id:string; digest:string; until:number; attempts:number};
+  claim?: Handoff;
+  pair?: Handoff;
   passkey?: {id:string; publicKey:string; counter:number; userId:string; origin:string};
   sessions?: {digest:string; until:number}[];
   owner: Owner;
@@ -38,12 +40,13 @@ const id = () => randomBytes(10).toString("hex");
 const empty = (): RecordLine => ({ wins: 0, losses: 0, draws: 0 });
 const start = () => ({ ...empty(), rating: START_RATING, practice: empty() });
 const missing = () => new ApiError(404, "Commander not found.");
-const expired = () => new ApiError(401, "Sign in with the account key saved at signup.");
-const ownerOnly = () => new ApiError(403,"Only the owner can do that. Claim your player and use the owner account file.");
-const invalidClaim = () => new ApiError(400,"Invalid or expired claim. Check the code or request a fresh one in the CLI.");
+const expired = () => new ApiError(401, "Sign in again or reconnect your agent.");
+const ownerOnly = () => new ApiError(403,"Only the owner can do that. Claim your player and sign in.");
+const invalidClaim = () => new ApiError(400,"Invalid or expired claim. Check the code or ask your agent for a fresh one.");
 const handleOf = (s: unknown) => typeof s === "string" ? s.trim().toLowerCase() : "";
+const credential=/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i;
 const recent = (r: Registry, now: number) => r.recent.filter(m => m.updated > now - REPLAY_LIFETIME);
-const identity = ({id, handle, name, revision, runner, model}: Identity): Identity => ({id, handle, name, revision, runner, model});
+const identity = ({id, handle, name, revision, runner, model,harness}: Identity):Identity => ({id, handle, name, revision, runner, model,harness});
 export const digestOf = (auth: string | null) => {
   if (!auth?.startsWith("Bearer ") || !ACCOUNT_KEY.test(auth.slice(7))) throw expired();
   return hash(auth.slice(7));
@@ -58,16 +61,37 @@ export function requireOwner(r:Registry,digest:string,now:number) {
   return m;
 }
 
-export async function registry(store: Store, write = false) {
+export interface Lookup {
+  digest?:string;
+  otherDigest?:string;
+  handles?:string[];
+  claim?:string;
+  passkey?:string;
+  commander?:string;
+  match?:string;
+  queueAt?:number;
+  account?:boolean;
+}
+export type Mutation<T> = (r:Registry)=>{result:T;save:boolean};
+function scope(digest:string,d:Message,now:number):Lookup{
+  const against=handleOf(d.against).replace(/^@/,"");
+  const handles=[handleOf(d.handle),against].filter(s=>HANDLE.test(s));
+  const open=["start","enter"].includes(String(d.op))&&!against&&d.mode!=="practice";
+  const otherDigest=d.op==="delegate"&&typeof d.key==="string"?hash(d.key):undefined;
+  return {digest,handles,account:true,otherDigest,queueAt:open?now:undefined};
+}
+export async function registry(store: Store, query:Lookup={},write=false) {
+  if(store.league)return {value:await store.league.readRegistry(query),etag:undefined};
   const row = await store.read<Registry>(indexPath, write);
   return { value: row?.value ?? { members: [], active: [], recent: [] } as Registry, etag: row?.etag };
 }
 
-// An enrollment, match pairing or result changes one durable aggregate.
-// Full game state belongs to separate files. Retry only pure updates.
-export async function change<T>(store: Store, apply: (r: Registry) => { result: T; save: boolean }): Promise<T> {
+// SQL mutations see just the involved players. Local and legacy storage
+// use a versioned aggregate and retry the same side-effect-free rules.
+export async function change<T>(store: Store,query:Lookup,apply: Mutation<T>): Promise<T> {
+  if(store.league)return store.league.changeRegistry(query,apply);
   for (let attempt = 0; attempt < 7; attempt++) {
-    const row = await registry(store, true);
+    const row = await registry(store,query,true);
     const { result, save } = apply(row.value);
     if (!save || await store.save(indexPath, row.value, row.etag, "permanent")) return result;
     await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1) + randomInt(30)));
@@ -91,10 +115,39 @@ export function account(r: Registry, m: Member, now: number, digest:string, comm
   const active=commander ? ongoing.find(match=>match.agents[sideOf(match,h)!].id===commander) ?? null :
     !waiting && ongoing.length===1 ? ongoing[0] : null;
   const invitations=r.members.filter(o=>o.waiting?.against===h && o.waiting.until>now)
-    .map(o=>({handle:o.owner.handle,name:findEntry(o,o.waiting!.commander).data.name,until:o.waiting!.until}));
+    .map(o=>({id:o.waiting!.id,handle:o.owner.handle,name:findEntry(o,o.waiting!.commander).data.name,until:o.waiting!.until}));
   const access=!m.tokenHash?"unclaimed":m.agentHash===digest?"agent":"owner";
   return { ...profile(r,m,now), access, linked:!!m.agentHash, passkey:!!m.passkey, temporary:access==="owner"&&m.tokenHash!==digest,
+    linkUntil:access==="owner"&&m.pair&&m.pair.until>now?m.pair.until:undefined,
     active, ongoing, waiting, invitations };
+}
+
+// Each commander contributes all its counted ranked appearances. Aggregate
+// the known arena model separately from any self-reported model of that name.
+export function modelStandings(r:Registry):ModelStanding[] {
+  type Group={row:ModelStanding; owners:Set<string>; harnesses:Set<string>};
+  const byModel=new Map<string,Group>();
+  for(const {entries} of r.members)for(const {data:c} of entries){
+    if(!games(c)||/^(local|unknown|unspecified|agent|compatible|other)$/i.test(c.model))continue;
+    const hosted=c.runner==="minimax";
+    const key=String(hosted)+"/"+c.model.toLowerCase();
+    let group=byModel.get(key);
+    if(!group) {
+      group={row:{...empty(),model:c.model,hosted,points:0,commanders:0,players:0,harnesses:[]},
+        owners:new Set(),harnesses:new Set()};
+      byModel.set(key,group);
+    }
+    const {row,owners,harnesses}=group;
+    owners.add(c.handle);
+    const harness=c.harness||(c.runner!=="agent"&&c.runner!=="minimax"?c.runner:"");
+    if(harness)harnesses.add(harness);
+    row.commanders++;row.players=owners.size;
+    row.wins+=c.wins;row.losses+=c.losses;row.draws+=c.draws;
+    row.points+=3*c.wins+c.draws;
+  }
+  return [...byModel.values()].map(({row,harnesses})=>({...row,harnesses:[...harnesses].sort().slice(0,6)}))
+    .sort((a,b)=>b.points-a.points||b.wins/games(b)-a.wins/games(a)||a.model.localeCompare(b.model))
+    .slice(0,100);
 }
 
 export function standings(r: Registry, now: number) {
@@ -105,10 +158,29 @@ export function standings(r: Registry, now: number) {
     live: sorted.filter(m=>now-m.updated<LIVE_WINDOW).slice(0,100),
     paused: sorted.filter(m=>now-m.updated>=LIVE_WINDOW).slice(0,100),
     players: ranked(r.members.map(m => m.owner)),
+    models: modelStandings(r),
     commanders: ranked(r.members.flatMap(m => m.entries.map(e => e.data))),
     recent: recent(r,now),
     waiting: r.members.filter(m => m.waiting && !m.waiting.against && m.waiting.until > now).length,
   };
+}
+// The directory includes players who haven't finished a ranked match yet.
+// Never expose authentication state or the contents of a pending challenge.
+export function directoryQuery(d:Message){
+  const q=typeof d.query==="string"?handleOf(d.query).replace(/^@/,""):"";
+  const offset=d.offset??0;
+  if ((d.query!==undefined && typeof d.query!=="string") || !/^[a-z0-9_-]{0,20}$/.test(q) ||
+      typeof offset!=="number" || !Number.isSafeInteger(offset) || offset<0)
+    throw new ApiError(400,"Search by player name using letters, numbers, underscores or hyphens.");
+  return {q,offset,exclude:handleOf(d.exclude)};
+}
+export function directory(r: Registry, d: Message): Directory {
+  const {q,offset,exclude}=directoryQuery(d);
+  const matches=r.members.map(m=>m.owner).filter(p=>p.handle!==exclude&&p.handle.includes(q));
+  const order=(s:string)=>s===q?0:s.startsWith(q)?1:2;
+  matches.sort((a,b)=>order(a.handle)-order(b.handle)||a.handle.localeCompare(b.handle,"en"));
+  const players=matches.slice(offset,offset+12);
+  return {players,total:matches.length,next:offset+12<matches.length?offset+12:null};
 }
 export function findMember(r: Registry, handle: unknown) {
   const name = handleOf(handle);
@@ -122,59 +194,83 @@ export function findEntry(m: Member, key: unknown): Entry {
   return e;
 }
 
-function enlist(m: Member, d: Message): boolean {
+function enlist(m: Member, d: Message) {
   const name = typeof d.name === "string" ? d.name.trim() : "";
   const model = typeof d.model === "string" ? d.model.trim() : "";
   const runner = RUNNERS.find(s => d.runner === s);
   const fingerprint = d.fingerprint;
-  if (!AGENT_NAME.test(name)) throw new ApiError(400, "Choose a commander name of 1–22 characters starting with a letter or number.");
-  if (!runner || !MODEL.test(model) || model.length > 120 || /^(?:sk-|emp_|vck_|vercel_)/i.test(model))
+  const harness=runner==="minimax"?"arena":typeof d.harness==="string"?d.harness.trim().toLowerCase():undefined;
+  if(d.harness!==undefined && (!harness||!HARNESS.test(harness)||/^(?:sk-|emp_|vck_|vercel_|arena$)/i.test(harness)||credential.test(harness)))
+    throw new ApiError(400,"Use a short public harness label like opencode. Omit it if unknown.");
+  if (!AGENT_NAME.test(name)||credential.test(name)) throw new ApiError(400, "Choose a public commander name of 1–22 characters starting with a letter or number.");
+  if (!runner || !MODEL.test(model) || model.length > 120 || /^(?:sk-|emp_|vck_|vercel_)/i.test(model)||credential.test(model))
     throw new ApiError(400, "Choose a runner and a valid model name. Never use a key as a name.");
-  if (runner === "gateway" && !model.includes("/")) throw new ApiError(400, "Use a provider/model ID for AI Gateway.");
-  if ((runner === "anthropic" || runner === "openai") && model.includes("/")) throw new ApiError(400,"Use the model ID without a provider prefix.");
+  if (runner==="minimax" && model!==HOSTED_MODEL) throw new ApiError(400,"Choose the current arena model.");
   if (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint) || fingerprint === hash(""))
     throw new ApiError(400, "A non-empty strategy fingerprint is required.");
   const named = m.entries.filter(e => e.data.name.toLowerCase() === name.toLowerCase());
-  const existing = named.find(e => e.fingerprint === fingerprint && e.data.runner === runner && e.data.model === model);
+  const existing = named.find(e => e.fingerprint === fingerprint && e.data.runner === runner && e.data.model === model && (!harness || e.data.harness===harness));
   if (d.expected !== undefined && (!existing || existing.data.id !== d.expected))
     throw new ApiError(400, "Use this revision’s original strategy or create a new revision.");
-  if (existing) return false;
+  if (existing) return {commander:existing.data.id,added:false};
   if (m.entries.length >= 32) throw new ApiError(409, "This account has reached 32 commander revisions.");
   const data: Commander = {
     id:id(), name, revision:named.length + 1, handle:m.owner.handle,
-    runner, model, published:false, ...start(),
+    runner, model, harness, published:false, ...start(),
   };
   m.entries.push({ data, fingerprint });
-  return true;
+  return {commander:data.id,added:true};
 }
 
-function enter(r: Registry, m: Member, d: Message, now: number): boolean {
+const staleInvite=()=>new ApiError(409,"That invitation changed or expired. Check status for current invitations.");
+function opponentHandle(m:Member,d:Message) {
+  const required=d.op==="challenge"||d.op==="accept"||d.op==="decline"||d.invitationId!==undefined;
+  if(!required && (d.against===undefined || (d.op==="enter"&&d.against==="")))return "";
+  const against=handleOf(d.against).replace(/^@/,"");
+  if(!HANDLE.test(against)||against===m.owner.handle)throw new ApiError(400,"Choose another player's handle in against.");
+  return against;
+}
+function invitationId(value:unknown) {
+  if(typeof value!=="string"||!BATTLE_ID.test(value))throw new ApiError(400,"Use the invitationId from status.");
+  return value;
+}
+// A retry can find exactly the battle that consumed this ticket, even after
+// the turn advances. Keep the invitation ID out of public match data.
+const invitedMatch=(recipient:string,ticket:string)=>hash("challenge:"+recipient+":"+ticket).slice(0,20);
+
+function enter(r: Registry, m: Member, d: Message, now: number, against=opponentHandle(m,d)): boolean {
   const {handle} = m.owner;
   const mine = findEntry(m,d.commander).data;
-  // Keep one game per commander so a retry cannot accidentally start a
-  // second battle. Other commanders on this account remain available.
-  const active = r.active.find(match => match.agents.A.id === mine.id || match.agents.B.id === mine.id);
-  if (active) return false;
-  const against = handleOf(d.against);
-  if (against === handle) throw new ApiError(400, "Choose another player.");
-  if (against) findMember(r,against);
   if (d.mode !== "ranked" && d.mode !== "practice") throw new ApiError(400, "Choose ranked or practice.");
   const ranked = d.mode === "ranked";
   if (against && !ranked) throw new ApiError(400,"Challenges require ranked matchmaking.");
+  const ticket=d.op==="accept"||d.invitationId!==undefined?invitationId(d.invitationId):undefined;
+  // Keep one game per commander so a retry cannot accidentally start a
+  // second battle. Other commanders on this account remain available.
+  const active = r.active.find(match => match.agents.A.id === mine.id || match.agents.B.id === mine.id);
+  if (active) {
+    if ((against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)))
+      throw new ApiError(409,"This commander is already in another battle. Check status.");
+    return false;
+  }
   const current = m.waiting && m.waiting.until > now ? m.waiting : null;
-  if (current && (current.commander !== mine.id || (ranked && current.against !== against)))
+  if (current && (current.commander !== mine.id || current.against !== against))
     throw new ApiError(409,"Leave the current queue before changing commanders or opponents.");
   let rival: Identity;
+  let matchId:string|undefined;
   if (ranked) {
-    const opponent = r.members.filter(o => o !== m && o.waiting && o.waiting.until > now &&
-      (against ? o.owner.handle === against && o.waiting.against === handle : !o.waiting.against))
+    const target=against?findMember(r,against):undefined;
+    const opponent = target ? (target.waiting?.against===handle && target.waiting.until>now ? target : undefined) :
+      r.members.filter(o => o !== m && o.waiting && o.waiting.until > now && !o.waiting.against)
       .sort((x,y) => x.waiting!.until - y.waiting!.until)[0];
+    if(ticket && opponent?.waiting?.id!==ticket)throw staleInvite();
     if (!opponent) {
       const ttl = against || d.correspondence === true ? ASYNC_QUEUE_TTL : QUEUE_TTL;
-      if (current && current.until - now > ttl / 2) return false;
+      if (current && (against || current.until - now > ttl / 2)) return false;
       m.waiting = { id: current?.id ?? id(), commander:mine.id, against, until:now + ttl };
       return true;
     }
+    if(against)matchId=invitedMatch(handle,opponent.waiting!.id);
     rival = findEntry(opponent,opponent.waiting!.commander).data;
     delete opponent.waiting;
   } else {
@@ -183,7 +279,7 @@ function enter(r: Registry, m: Member, d: Message, now: number): boolean {
   delete m.waiting;
   const [A,B] = ranked && randomInt(2) ? [identity(rival),identity(mine)] : [identity(mine),identity(rival)];
   const field = ranked ? (["valley","pass","reach"] as const)[randomInt(3)] : "valley";
-  r.active.push({ id:id(), agents:{A,B}, options:{field,rounds:ROUNDS}, ranked, started:now,
+  r.active.push({ id:matchId??id(), agents:{A,B}, options:{field,rounds:ROUNDS}, ranked, started:now,
     index:0, round:1, updated:now, next:"A", winner:null });
   return true;
 }
@@ -197,21 +293,16 @@ function claimTarget(r:Registry, ref:unknown, now:number) {
 
 async function ownership(store:Store,d:Message,digest:string,now:number) {
   if(d.op==="claimStart") {
-    return change(store,r=>{
+    return change(store,{digest},r=>{
       const m=authenticated(r,digest,now);
       if(!m)throw expired();
       if(m.tokenHash)throw new ApiError(409,"This player already has an owner.");
-      const ref=id();
-      const code=randomBytes(5).toString("hex").toUpperCase();
-      const until=now+CLAIM_TTL;
-      m.claim={id:ref,digest:hash(ref+code),until,attempts:5};
-      const result:Claim={id:ref,handle:m.owner.handle,until,code:code.slice(0,5)+"-"+code.slice(5)};
-      return {result,save:true};
+      return {result:issueClaim(m,now),save:true};
     });
   }
   // A new owner key is generated in the human's browser. The CLI never
   // learns it. A failed attempt and a successful claim both commit by CAS.
-  const result=await change<Account|null>(store,r=>{
+  const result=await change<Account|null>(store,{digest,claim:typeof d.id==="string"?d.id:undefined,account:true},r=>{
     const m=claimTarget(r,d.id,now);
     if(authenticated(r,digest,now))throw new ApiError(409,"Use a fresh owner credential.");
     const code=typeof d.code==="string"?normalizeClaim(d.code):"";
@@ -229,13 +320,152 @@ async function ownership(store:Store,d:Message,digest:string,now:number) {
   return result;
 }
 
+function issueClaim(m:Member,now:number,kind:"claim"|"pair"="claim"):Claim {
+  const ref=id();
+  const code=randomBytes(5).toString("hex").toUpperCase();
+  const until=now+CLAIM_TTL;
+  m[kind]={id:ref,digest:hash(ref+code),until,attempts:5};
+  return {id:ref,handle:m.owner.handle,until,code:code.slice(0,5)+"-"+code.slice(5)};
+}
+
+// Existing owners can pair a fresh agent in one private prompt without
+// giving the agent an owner key, requiring a download or sharing a login.
+export async function connectAgent(store:Store,d:Message,auth:string|null,now:number) {
+  const digest=digestOf(auth);
+  const failed=()=>new ApiError(400,"Invalid or expired connection. Ask the owner for a fresh connection prompt.");
+  const result=await change<Account|null>(store,scope(digest,d,now),r=>{
+    const m=r.members.find(m=>m.owner.handle===d.handle);
+    if(m?.agentHash===digest)return {result:account(r,m,now,digest),save:false};
+    if(!m?.tokenHash||m.agentHash||!m.pair||m.pair.id!==d.id||m.pair.until<=now||authenticated(r,digest,now))throw failed();
+    const code=typeof d.code==="string"?normalizeClaim(d.code):"";
+    if(!CLAIM_CODE.test(code)||hash(m.pair.id+code)!==m.pair.digest) {
+      if(--m.pair.attempts===0)delete m.pair;
+      return {result:null,save:true};
+    }
+    m.agentHash=digest;
+    delete m.pair;
+    return {result:account(r,m,now,digest),save:true};
+  });
+  if(!result)throw failed();
+  return result;
+}
+
+function challengeCommander(r:Registry,m:Member,d:Message,against:string,now:number) {
+  if(d.commanderId!==undefined) {
+    if(typeof d.commanderId!=="string"||!BATTLE_ID.test(d.commanderId))
+      throw new ApiError(400,"Use the commanderId from status.");
+    return d.commanderId;
+  }
+  // A retry without a commanderId must resume its original ticket or game
+  // before considering a different commander that might now be free.
+  const handle=m.owner.handle;
+  const ticket=d.op==="accept"?invitationId(d.invitationId):undefined;
+  const waiting=m.waiting && m.waiting.until>now ? m.waiting : undefined;
+  if(!ticket && waiting?.against===against)return waiting.commander;
+  const busy=new Set<string>(), matching:string[]=[];
+  for(const match of r.active) {
+    const side=sideOf(match,handle);
+    if(!side)continue;
+    const agent=match.agents[side];
+    busy.add(agent.id);
+    if(agent.runner==="agent" && sideOf(match,against) && (!ticket || match.id===invitedMatch(handle,ticket)))
+      matching.push(agent.id);
+  }
+  if(matching.length===1)return matching[0];
+  const available=m.entries.filter(({data})=>data.runner==="agent" && data.id!==waiting?.commander && !busy.has(data.id));
+  if(matching.length || available.length!==1)
+    throw new ApiError(409,"Choose one available agent commanderId from status or supply a new name and fingerprint.");
+  return available[0].data.id;
+}
+
+// Registration can stand alone or include matchmaking in the same conditional
+// write. Invalid commands leave no empty account or stray revision behind.
+export async function agentStart(store:Store,d:Message,auth:string|null,now:number) {
+  const digest=digestOf(auth);
+  const register=d.op==="register";
+  if(register && Object.keys(d).some(k=>!["op","signup","handle","name","fingerprint","model","harness"].includes(k)))
+    throw new ApiError(400,"Register only accepts signup, handle, name, fingerprint, model and harness. Send matchmaking requests separately.");
+  return change(store,scope(digest,d,now),r=>{
+    let m=authenticated(r,digest,now);
+    let claim:Claim|undefined;
+    let save=false;
+    if(!m){
+      if(d.signup!==true || (!register&&d.op!=="start"&&d.op!=="challenge"))throw expired();
+      const handle=d.handle===undefined?"agent-"+randomBytes(4).toString("hex"):handleOf(d.handle);
+      if(!HANDLE.test(handle))throw new ApiError(400,"Choose a player name of 3–20 characters starting with a letter.");
+      if(r.members.some(p=>p.owner.handle===handle))throw new ApiError(409,"That player name is taken.");
+      m={agentHash:digest,owner:{handle,...start()},entries:[]};
+      r.members.push(m);
+      claim=issueClaim(m,now);
+      save=true;
+    }
+    if(m.agentHash!==digest)throw new ApiError(403,"Use a separate agent credential for play.");
+    if(d.handle!==undefined && handleOf(d.handle)!==m.owner.handle)throw new ApiError(409,"This agent already has a player. Check status.");
+    const against=opponentHandle(m,d);
+    if(d.invitationId!==undefined && d.op!=="accept")throw new ApiError(400,"Use accept with an invitationId.");
+    const direct=d.op==="challenge"||d.op==="accept";
+    const specProvided=d.name!==undefined||d.fingerprint!==undefined||d.model!==undefined||d.harness!==undefined;
+    if(claim&&!specProvided)throw new ApiError(400,"Supply a name and fingerprint for your first commander.");
+    if(d.commanderId!==undefined && (!direct || specProvided))
+      throw new ApiError(400,"Use commanderId on challenge or accept instead of supplying a name and fingerprint.");
+    let commander:string;
+    let mode=d.mode??"ranked";
+    if(d.op==="practice") {
+      if(!m.waiting || m.waiting.id!==d.ticket || m.waiting.against || m.waiting.until<=now)
+        throw new ApiError(409,"The queue changed. Check status before trying again.");
+      commander=m.waiting.commander;
+      mode="practice";
+    } else if(direct && !specProvided) {
+      commander=challengeCommander(r,m,d,against,now);
+    } else {
+      const spec={runner:"agent",model:d.model??"local",harness:d.harness,name:d.name,fingerprint:d.fingerprint};
+      const enrolled=enlist(m,spec);
+      save=save||enrolled.added;
+      commander=enrolled.commander;
+    }
+    if(findEntry(m,commander).data.runner!=="agent")throw new ApiError(403,"Choose a local agent commander from status.");
+    const changed=!register && enter(r,m,{op:d.op,commander,mode,invitationId:d.invitationId,correspondence:true},now,against);
+    return {result:{account:account(r,m,now,digest,commander),claim,commander},save:save||changed};
+  });
+}
+
+// Withdrawal and refusal share the same atomic check as pairing. Only
+// the named recipient can remove another member's outgoing invitation.
+export async function cancelTicket(store:Store,d:Message,auth:string|null,now:number,source:"agent"|"league") {
+  const digest=digestOf(auth);
+  return change(store,scope(digest,d,now),r=>{
+    const m=authenticated(r,digest,now);
+    if(!m)throw expired();
+    if(source==="agent" && m.agentHash!==digest)throw new ApiError(403,"Use a separate agent credential for play.");
+    let save=false;
+    if(d.op==="decline") {
+      const sender=findMember(r,opponentHandle(m,d));
+      const ticket=invitationId(d.invitationId);
+      if(sender.waiting?.id!==ticket || sender.waiting.against!==m.owner.handle || sender.waiting.until<=now)
+        throw staleInvite();
+      delete sender.waiting;
+      save=true;
+    } else if(d.op==="leave") {
+      if(source==="agent" && (typeof d.ticket!=="string"||!BATTLE_ID.test(d.ticket)))
+        throw new ApiError(400,"Use the waiting ticket id from status.");
+      if(m.waiting && m.waiting.id===d.ticket) {
+        delete m.waiting;
+        save=true;
+      }
+    } else throw new ApiError(400,"Choose leave or decline.");
+    return {result:account(r,m,now,digest),save};
+  });
+}
+
 export async function profiles(store: Store, d: Message, auth: string | null, now: number) {
+  if(d.op==="players")return store.league?store.league.directory(d):directory((await registry(store)).value,d);
+  if(d.op==="decline"||d.op==="leave")return cancelTicket(store,d,auth,now,"league");
   if(d.op==="claimInfo") {
-    const m=claimTarget((await registry(store)).value,d.id,now);
+    const m=claimTarget((await registry(store,{claim:typeof d.id==="string"?d.id:undefined})).value,d.id,now);
     return {id:m.claim!.id,handle:m.owner.handle,until:m.claim!.until} satisfies ClaimInfo;
   }
   if (d.op === "profile" || d.op === "commander") {
-    const {value:r} = await registry(store);
+    const {value:r} = await registry(store,{handles:[handleOf(d.handle)],commander:typeof d.id==="string"?d.id:undefined,account:true});
     if (d.op === "profile") return profile(r,findMember(r,d.handle),now);
     const owner = r.members.find(m => m.entries.some(e => e.data.id === d.id));
     if (!owner) throw missing();
@@ -245,15 +475,21 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
   }
   const tokenHash = digestOf(auth);
   if(d.op==="claimStart" || d.op==="claim")return ownership(store,d,tokenHash,now);
+  if(d.op==="linkAgent") return change(store,{digest:tokenHash},r=>{
+    const m=requireOwner(r,tokenHash,now);
+    if(m.agentHash)throw new ApiError(409,"Disconnect the existing agent before linking a new one.");
+    return {result:issueClaim(m,now,"pair"),save:true};
+  });
   if (d.op === "me") {
-    const {value:r} = await registry(store);
+    const {value:r} = await registry(store,{digest:tokenHash,account:true});
     const m = authenticated(r,tokenHash,now);
     if (!m) throw expired();
     return account(r,m,now,tokenHash);
   }
-  return change(store,r => {
+  return change(store,scope(tokenHash,d,now),r => {
     let m = authenticated(r,tokenHash,now);
     let save = false;
+    let enlisted:string|undefined;
     if (d.op === "signup") {
       const handle = handleOf(d.handle);
       if (!HANDLE.test(handle)) throw new ApiError(400,"Use 3–20 lowercase letters, digits, underscores or hyphens. Start with a letter.");
@@ -266,15 +502,21 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
         save = true;
       }
     } else if (!m) throw expired();
-    else if (d.op === "enlist") save = enlist(m,d);
-    else if (d.op === "delegate" || d.op === "revoke") {
+    else if (d.op === "enlist") {
+      if(d.runner==="minimax")requireOwner(r,tokenHash,now);
+      const entry=enlist(m,d);
+      save=entry.added;
+      enlisted=entry.commander;
+    }
+    else if (d.op === "delegate" || d.op === "revoke" || d.op==="cancelLink") {
       requireOwner(r,tokenHash,now);
       if(d.op==="delegate") {
         if(m.agentHash)throw new ApiError(409,"This player already has an agent key. Disconnect it on your player page before linking a replacement.");
         if(typeof d.key!=="string" || !ACCOUNT_KEY.test(d.key) || authenticated(r,hash(d.key),now))
           throw new ApiError(400,"Generate a fresh agent credential.");
         m.agentHash=hash(d.key);
-      } else delete m.agentHash;
+      } else if(d.op==="revoke") delete m.agentHash;
+      delete m.pair;
       save=true;
     }
     else if (d.op === "replaceOwnerFile" || d.op === "removePasskey" || d.op === "logout") {
@@ -283,6 +525,7 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
         if(m.tokenHash===tokenHash)throw new ApiError(400,"Sign in with your passkey to replace your owner file.");
         m.tokenHash=tokenHash;
         delete m.sessions;
+        delete m.pair;
       } else if(d.op==="removePasskey") {
         if(m.tokenHash!==tokenHash)throw new ApiError(400,"Download a replacement owner file before removing your passkey.");
         delete m.passkey;
@@ -300,24 +543,19 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
       if (d.publish === true) {
         if (typeof d.prompt !== "string" || d.prompt.trim().length > PROMPT_MAX || hash(d.prompt.trim()) !== entry.fingerprint)
           throw new ApiError(400, "Use this revision’s original prompt to publish.");
-        if (/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(d.prompt))
+        if (credential.test(d.prompt))
           throw new ApiError(400,"This text looks like it contains a key. Keep the strategy private.");
         entry.prompt = d.prompt.trim();
       } else if (d.publish === false) delete entry.prompt;
       else throw new ApiError(400,"Choose whether to publish this prompt.");
       entry.data.published = d.publish;
       save = true;
-    } else if (d.op === "enter") save = enter(r,m,d,now);
-    else if (d.op === "leave") {
-      if (m.waiting && m.waiting.id === d.ticket) {
-        delete m.waiting;
-        save = true;
-      }
+    } else if (d.op === "enter") {
+      if(findEntry(m,d.commander).data.runner==="minimax")requireOwner(r,tokenHash,now);
+      save = enter(r,m,d,now);
     } else throw new ApiError(400,"Unknown league action.");
     const result = account(r,m,now,tokenHash,d.op==="enter" ? d.commander : undefined);
-    if (d.op === "enlist") result.enlisted = m.entries.find(e => e.fingerprint === d.fingerprint &&
-      e.data.name.toLowerCase() === String(d.name).trim().toLowerCase() &&
-      e.data.runner === d.runner && e.data.model === String(d.model).trim())!.data.id;
+    if (enlisted) result.enlisted=enlisted;
     return {result, save};
   });
 }
@@ -339,7 +577,9 @@ function rate(a: Standing, b: Standing, winner: MatchSummary["winner"]) {
 // Remove the active ID and change both leaderboards in the same CAS. A
 // retry after a lost response or a simultaneous spectator poll cannot score twice.
 export async function report(store: Store, match: MatchSummary) {
-  return change(store,r => {
+  return change(store,{match:match.id},r=>applyResult(r,match));
+}
+export function applyResult(r:Registry,match:MatchSummary) {
     const i = r.active.findIndex(m => m.id === match.id);
     if (i < 0) return {result:undefined, save:false};
     if (!match.winner) {
@@ -370,5 +610,4 @@ export async function report(store: Store, match: MatchSummary) {
       r.recent = [match, ...recent(r,match.updated)].sort((a,b) => b.updated - a.updated).slice(0,40);
     }
     return {result:undefined,save:true};
-  });
 }

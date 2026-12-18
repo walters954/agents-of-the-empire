@@ -1,4 +1,6 @@
 import { deploy } from "./deploy.ts";
+import { calls } from "./calls.ts";
+import { players } from "./players.ts";
 import { profiles } from "./profiles.ts";
 import { watch } from "./watch.ts";
 import { hub } from "./hub.ts";
@@ -8,6 +10,7 @@ import { multiplayer, setup, resume } from "./lobby.ts";
 import { restore, saveSession, type Session } from "./session.ts";
 import { launch } from "./play.ts";
 
+if(location.pathname==="/calls")history.replaceState(null,"","/"+(location.hash||"#calls"));
 sparkleSky();
 
 let dispose: (() => void) | undefined;
@@ -26,6 +29,8 @@ function route() {
   const hash = location.hash.slice(1);
   if (hash.startsWith("pov=")) { location.replace("/viewer/replays.html" + location.hash); return; }
   const params = new URLSearchParams(hash);
+  if (params.has("calls")) { dispose=calls(); return; }
+  if (params.has("players")) { dispose=players(); return; }
   if (params.has("deploy")) { dispose=deploy(params); return; }
   if (params.has("watch")) { dispose=watch(params.get("watch")!); return; }
   if (["arena","login","player","commander","claim"].some(p=>params.has(p))) { dispose=profiles(params); return; }

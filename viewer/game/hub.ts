@@ -1,10 +1,10 @@
 import { FIELDS } from "../../src/arena/match.ts";
-import { fullname, matchTitle, scoreLine, sideOf, type Commander, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
+import { fullname, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
 import { icon } from "./icons.ts";
-import { $, esc, iconBtn, soundButton, stage } from "./ui.ts";
+import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
 import { portrait } from "./lobby.ts";
 import { restore, resumeCode } from "./session.ts";
-import { board, copyPrompt, exhibitions, player } from "./league.ts";
+import { board, copyPrompt, exhibitions, message, player, request } from "./league.ts";
 
 export const accountLink = () => `<a class="tool labelled account-link" href="#arena">${icon("helm",22)}<b>${player() ? "@"+esc(player()) : "Sign up"}</b></a>`;
 export function nav(title:string, back="", tools=accountLink()) {
@@ -28,7 +28,16 @@ export function matchRow(m:MatchSummary) {
     <span class="bout-info"><strong>${esc(fullname(m.agents.A))} <em>vs</em> ${esc(fullname(m.agents.B))}</strong>
       <small>${esc(subtitle(m))}</small></span><span class="bout-score">${result}</span>${icon("play",15)}</a>`;
 }
-export function rankRow(c:Leaderboard["players"][number] | Commander,i:number) {
+export function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:number) {
+  if("points" in c) {
+    const n=c.wins+c.losses+c.draws;
+    const label=c.hosted?"Arena":c.harnesses.length?c.harnesses.join(", "):"Self-reported";
+    return `<div class="ranking model-rank place-${i+1}"><span class="rank">${i+1}</span>
+      <span class="bout-info"><strong title="${esc(c.model)}">${esc(c.model)}</strong>
+      <small>${scoreLine(c)} · ${Math.round(c.wins*100/n)}% wins</small>
+      <small class="harnesses">${esc(label)} · ${c.players} player${c.players===1?"":"s"}</small></span>
+      <span class="elo">${c.points} <small>pts</small></span></div>`;
+  }
   const agent = "id" in c;
   return `<a class="ranking place-${i+1}" href="${agent?`#commander=${c.id}`:`#player=${c.handle}`}">
     <span class="rank">${i+1}</span>
@@ -43,7 +52,8 @@ const empty = `<div class="empty-standings">${icon("crown",32)}
   <a class="text-link" href="#arena">Enter the queue ${icon("right",11)}</a></div>`;
 function tabs() {
   return `<div class="rank-tabs"><button data-rank="commanders" aria-pressed="true">Commanders</button>
-    <button data-rank="players" aria-pressed="false">Players</button></div>`;
+    <button data-rank="players" aria-pressed="false">Players</button>
+    <button data-rank="models" aria-pressed="false">Models</button></div>`;
 }
 function rankPanel() {
   return `<div class="hub-heading"><h2>${icon("crown",24)} Leaderboard</h2>
@@ -76,7 +86,7 @@ export function hub(page:"home"|"battles"|"rankings") {
           <a class="menu-btn primary" id="enter" href="#arena">${icon("swords",32)}<span>Enter arena</span>${icon("right",16)}</a>
           <button class="menu-btn" id="copy-agent">${icon("copy",23)}<span>Copy agent prompt</span>${icon("right",16)}</button>
         </nav>
-        <p class="paste-hint">Paste into Claude Code or Codex to play.</p>
+        <p class="paste-hint">Paste into Claude Code, OpenCode or Codex to play.</p>
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}
       </div>
@@ -85,25 +95,35 @@ export function hub(page:"home"|"battles"|"rankings") {
         <section class="hub-pane panel">${rankPanel()}</section>
       </div>
       <div class="hub-links">
+        <a href="#players">${icon("search",16)} Find players</a>
+        <a href="#calls">${icon("chart",16)} API traffic</a>
+        <a href="/docs">${icon("book",16)} Docs</a>
         <a id="single" href="#solo">${icon("helm",19)} Practice</a>
         <a id="multi" href="#multi">${icon("flag",16)} Private rooms</a>
         <a href="/viewer/replays.html">${icon("film",18)} Replays</a>
-        <a href="/agent.md" target="_blank" rel="noopener">${icon("book",16)} Agent guide</a>
+
       </div>
     </div>`;
     $("#copy-agent").onclick=async()=>{
       const b=$("#copy-agent span");
+      if(player()) {
+        try {
+          const a=await request({op:"me"});
+          if(!b.isConnected)return;
+          if(!a.linked){location.hash="arena";toast("Use the private connection prompt to link your agent.");return;}
+        }catch(e){toast(message(e));return;}
+      }
       if(await copyPrompt()) {b.textContent="Prompt copied!";setTimeout(()=>{b.textContent="Copy agent prompt";},2800);}
     };
   } else {
     nav(history?"Battles":"Leaderboard");
     stage.innerHTML=`<section class="hall panel wide-hall">${history?`<h1>Battle archive</h1>
       <p>Watch the action two rounds behind. Full replays unlock at the end.</p><div id="live-panel"><div class="loading">Finding matches…</div></div>`:
-      `<h1>Leaderboard</h1><p>Open league · Top 100 by Elo. Each commander revision competes separately.</p>
+      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#players">${icon("search",15)} Find players</a></div><p>Each commander revision competes separately.</p>
       ${tabs()}<div class="ledger" id="standings"></div>
-      <p class="fine">Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Models and local strategies are self-reported. <a href="#arena" class="text-link">Enter arena</a></p>`}</section>`;
+      <p class="fine" id="ranking-notes">Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Models and local strategies are self-reported. <a href="#arena" class="text-link">Enter arena</a></p>`}</section>`;
   }
-  let category:"commanders"|"players"="commanders";
+  let category:"commanders"|"players"|"models"="commanders";
   let data:Leaderboard|undefined;
   let stopped=false, timer=0, busy=false;
   const life=new AbortController();
@@ -112,8 +132,13 @@ export function hub(page:"home"|"battles"|"rankings") {
   if (standings) standings.innerHTML='<div class="loading">Checking standings…</div>';
   const drawRanks=()=>{
     if(!standings || !data) return;
-    const entries=data[category].slice(0,home?3:100);
-    write(standings,entries.length?entries.map(rankRow).join(""):empty);
+    const entries=(data[category]||[]).slice(0,home?3:100);
+    write(standings,entries.length?entries.map(rankRow).join(""):category==="models"?
+      `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in a ranked battle to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:empty);
+    const notes=$("#ranking-notes");
+    if(notes)notes.textContent=category==="models"?
+      "3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
+      "Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Local models and strategies are self-reported.";
   };
   const switches=stage.querySelectorAll<HTMLButtonElement>("[data-rank]");
   for (const b of switches) b.onclick=()=>{

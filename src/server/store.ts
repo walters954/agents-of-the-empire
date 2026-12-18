@@ -1,8 +1,13 @@
+import type { PgInsights } from "./pg-insights.ts";
+import type { PgStore } from "./postgres.ts";
 import { randomUUID } from "node:crypto";
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 
 export type Entry<T> = { value: T; etag: string };
 export interface Store {
+  /** Postgres uses indexed lookups and a single match+rating transaction. */
+  insights?:PgInsights;
+  league?:Pick<PgStore,"readRegistry"|"changeRegistry"|"directory"|"standings"|"commitBattle">;
   read<T>(key: string, forUpdate?: boolean): Promise<Entry<T> | null>;
   /** No etag means create-only. A mismatched version must never overwrite a turn. */
   save(key: string, value: unknown, etag?: string, lifetime?: "day" | "permanent"): Promise<boolean>;

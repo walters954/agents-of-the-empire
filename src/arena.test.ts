@@ -61,7 +61,8 @@ test("public protocol only accepts the game's maps, units, actions and match len
 test("room ownership, expiry, duplicate writes, legal moves, rematch votes and seat rotation",async () => {
   const {store,post} = server();
   const a = newToken(), b = newToken(), c = newToken();
-  const host = await post(a,{...create,key:"private-value", player:{...player,prompt:"private-value"}});
+  await post(a,{...create,key:"private-value"},400);
+  const host = await post(a,{...create, player:{...player,prompt:"private-value"}});
   const {code} = host;
   assert.match(code,CODE);
   assert.equal(host.seat,"A");

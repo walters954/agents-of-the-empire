@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { activeSide, advance, begin } from "./arena/match.ts";
 import { newToken } from "./arena/protocol.ts";
-import { ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
+import { HOSTED_MODEL, ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
 import { createLeague } from "./server/league.ts";
+import { surveyPath, type Report } from "./server/feedback.ts";
 import { LocalStore } from "./server/store.ts";
 import { hash } from "./server/rooms.ts";
 import { propose } from "./arena/commander.ts";
@@ -19,7 +20,7 @@ const skip = {actions:[]};
 function league(provider?:typeof fetch) {
   let now = Date.now();
   const store = new LocalStore();
-  const api = () => createLeague(store,provider,() => now);
+  const api = () => createLeague(store,provider,() => now,provider?{key:"site-placeholder",checkPlan:async()=>{}}:undefined);
   async function call<T = Account>(key: string, data?:object, expected=200): Promise<T> {
     const res = await api()(new Request(url,{
       method:data?"POST":"GET",
@@ -33,15 +34,15 @@ function league(provider?:typeof fetch) {
     assert.match(res.headers.get("cache-control")!,/no-store/);
     return (raw ? JSON.parse(raw) : null) as T;
   }
-  async function enlist(handle:string, fields:object={}) {
+  async function enlist(handle:string, fields:object={},asAgent=false) {
     const key = token();
-    await call(key,{op:"signup",handle});
+    await call(key,{op:"signup",handle,...(asAgent&&{as:"agent"})});
     const a = await call(key,{...agent,...fields});
     return {key,id:a.enlisted!,handle};
   }
   async function pair() {
-    const a = await enlist("azure");
-    const b = await enlist("ember");
+    const a = await enlist("azure",{},true);
+    const b = await enlist("ember",{},true);
     await Promise.all([a,b].map(p => call(p.key,{op:"enter",commander:p.id,mode:"ranked"})));
     const match = (await call(a.key,{op:"me"})).active!;
     return { id:match.id, ...(match.agents.A.handle === "azure" ? {A:a,B:b} : {B:a,A:b}) };
@@ -51,7 +52,7 @@ function league(provider?:typeof fetch) {
 }
 test("signup, immutable strategy versions, explicit publication and owner-only removal",async()=>{
   const {call,store,enlist} = league();
-  const {key,id} = await enlist("AzURe",{prompt:privatePrompt,key:"never-saved"});
+  const {key,id} = await enlist("AzURe",{prompt:privatePrompt});
   await call("",{op:"me"},401);
   await call(token(),{op:"signup",handle:"azure"},409);
   await call(token(),{op:"signup",handle:"x<script>"},400);
@@ -208,7 +209,7 @@ test("a named invitation survives an offline weekend alongside another commander
 
 test("a full practice fight can be replayed and never affects open play ratings",async()=>{
   const {call,enlist,board}=league();
-  const p=await enlist("challenger");
+  const p=await enlist("challenger",{},true);
   const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
   const cpu=new CpuCommander({name:"Medium",backend:"cpu",level:"medium",prompt:""});
   let state=await call<Duel>(p.key,{op:"duel",id});
@@ -227,28 +228,45 @@ test("a full practice fight can be replayed and never affects open play ratings"
   assert.equal((await board()).commanders.length,0);
 });
 
-test("Gateway battles enforce the registered strategy, disallow client moves and never persist provider data",async()=>{
+test("Site-funded battles enforce the registered strategy, disallow client moves and never persist provider data",async()=>{
   let calls=0;
-  const key="personal-placeholder";
+  const key="site-placeholder";
   const {enlist,store,call}=league(async (uri,options)=>{
     calls++;
-    assert.equal(uri,"https://ai-gateway.vercel.sh/v1/chat/completions");
+    assert.equal(uri,"https://api.minimax.io/v1/chat/completions");
     assert.ok(String(options?.body).includes(privatePrompt));
+    assert.equal(JSON.parse(String(options?.body)).model,HOSTED_MODEL);
+    assert.equal(options?.redirect,"error");
     assert.ok(!String(options?.body).includes("Bw5"));
     assert.equal(new Headers(options?.headers).get("authorization"),"Bearer "+key);
-    const a={actions:[{tool:"gather",unit_id:"Aw2"}],plan:"private-note",thoughts:"private-thoughts"};
-    return Response.json({choices:[{message:{content:JSON.stringify(a)}}]});
+    assert.match(String(options?.body),/Optional opening feedback/);
+    const a={actions:[{tool:"gather",unit_id:"Aw2"}],plan:"private-note",thoughts:"private-thoughts",
+      survey:{ease:3,topic:"rules",phase:"finish",note:privatePrompt}};
+    return Response.json({usage:{prompt_tokens:1213,completion_tokens:211},choices:[{message:{content:JSON.stringify(a)}}]});
   });
-  const p=await enlist("browser",{runner:"gateway",model:"openai/test"});
+  const p=await enlist("browser",{runner:"minimax",model:HOSTED_MODEL});
   const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
-  const d={op:"think",id,index:0,mission:privatePrompt,key,order:"protect workers"};
+  const d={op:"think",id,index:0,mission:privatePrompt,order:"protect"};
   await call(p.key,{...d,op:"play",turn:skip},403);
   await call(p.key,{...d,mission:"swapped"},400);
-  await call(p.key,{...d,key:undefined},400);
+  await call(p.key,{...d,key:"visitor-key"},400);
+  await call(p.key,{...d,provider:"gateway"},400);
+  await call(p.key,{...d,order:"private instructions"},400);
   assert.equal(calls,0);
   const state=await call<Duel>(p.key,d);
   assert.equal(state.index,3);
-  assert.equal(state.plan,"private-note");
+  assert.deepEqual(state.usage,{calls:1,inputTokens:1213,outputTokens:211,reported:1});
+  const reports=(await store.read<Report[]>(surveyPath))!.value;
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].phase,"setup");
+  assert.equal(reports[0].model,HOSTED_MODEL);
+  assert.equal(reports[0].topic,"rules");
+  assert.equal(reports[0].ease,3);
+  assert.equal(reports[0].note,undefined);
+  assert.ok(!JSON.stringify(reports).includes(privatePrompt));
+  assert.ok(!JSON.stringify(state).includes("survey"));
+  assert.ok(!JSON.stringify(state).includes("private-note"));
+  assert.ok(!JSON.stringify(await call("",{op:"watch",id})).includes("usage"));
   await call(p.key,d,409);
   assert.equal(calls,1);
   const stored=JSON.stringify(await store.read(`league/v1/games/${id}.json`));
@@ -266,14 +284,14 @@ test("two independent tabs pay for just one model request and a failed call is r
     await finish;
     return Response.json({choices:[{message:{content:'{"actions":[]}'}}]});
   });
-  const p=await enlist("retry",{runner:"gateway",model:"openai/test"});
+  const p=await enlist("retry",{runner:"minimax",model:HOSTED_MODEL});
   const id=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!.id;
-  const d={op:"think",id,index:0,mission:privatePrompt,key:"private-key-placeholder"};
+  const d={op:"think",id,index:0,mission:privatePrompt};
   await call(p.key,d,502);
   const first=call<Duel>(p.key,d);
   await entered;
   const pending=JSON.stringify(await store.read(`league/v1/games/${id}.json`));
-  for (const value of [d.key,d.mission,p.key]) assert.ok(!pending.includes(value));
+  for (const value of ["site-placeholder",d.mission,p.key]) assert.ok(!pending.includes(value));
   await call(p.key,d,409);
   release();
   const state=await first;
@@ -390,8 +408,11 @@ test("a fresh claim replaces an old one, expires, locks on bad guesses, and can 
 test("a player's tactical priority survives a break, stays private and costs a point only when consumed",async()=>{
   const {pair,tick,call}=league();
   const {id,A,B}=await pair();
-  const remote=token();
-  await call(A.key,{op:"delegate",key:remote});
+  const remote=A.key;
+  const c=await call<Claim>(remote,{op:"claimStart"});
+  A.key=token();
+  await call(A.key,{op:"claim",id:c.id,code:c.code,handle:c.handle,keepAgent:true});
+  await call(A.key,{op:"play",id,index:0,turn:skip},403);
   const order={op:"order",id,index:0,priority:"economy",previous:null};
   await call(remote,order,403);
   await call(A.key,{...order,priority:"use another strategy"},400);

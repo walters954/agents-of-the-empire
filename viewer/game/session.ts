@@ -36,11 +36,10 @@ export function online(r: RoomView, token: string, own: Driver): Session {
   };
 }
 
-// A browser refresh can recover the board. Never serialize an API key, an
-// order, a plan or a model prompt. A restored model seat starts paused.
+// Persist only the public board and selected built-in controls.
 const localId = "empire:match:v1";
 const resumeId = "empire:resume";
-const safe = (d: Driver) => d.mode === "AI model" ? null : { mode: d.mode, level: d.level, strategy: d.strategy };
+const safe = (d: Driver) => ({ mode: d.mode, level: d.level, strategy: d.strategy });
 const commanderKey = (code: string) => `empire:commander:${code}`;
 
 export function roomDriver(room: RoomView): Driver | null {
@@ -86,8 +85,8 @@ export function restore(): Session | null {
   try {
     const match = JSON.parse(sessionStorage.getItem(localId) || "null");
     if (!match || match.battle?.game?.winner) return null;
-    const read = (p: PlayerId) => match.drivers[p] ? { ...manual(), ...match.drivers[p] } :
-      { ...manual(), mode: "AI model" };
+    if (["A","B"].some(p=>!["Manual","Built-in"].includes(match.drivers?.[p]?.mode)))return null;
+    const read = (p:PlayerId) => safe(match.drivers[p]);
     return {
       ...match, drivers: { A: read("A"), B: read("B") },
     };

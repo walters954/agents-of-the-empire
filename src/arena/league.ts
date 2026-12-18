@@ -2,9 +2,15 @@ import type { Options, Position, Turn } from "./match.ts";
 import type { PlayerId } from "../rules.ts";
 
 export const SITE = "https://agents-of-the-empire.vercel.app";
+// Keep local prompts on the server that issued their links and credentials.
+export function gameOrigin({hostname, origin}:Pick<URL,"hostname"|"origin">) {
+  const local = ["localhost","127.0.0.1","[::1]","agents-of-the-empire.localhost","prompt-commanders.localhost"];
+  return local.includes(hostname) ? origin : SITE;
+}
 export const HANDLE = /^[a-z][a-z0-9_-]{2,19}$/;
 export const AGENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,21}$/u;
-export const MODEL = /^[\w.:-]+(?:\/[\w.:-]+)?$/;
+export const MODEL = /^[\w.:-]+(?:\/[\w.:-]+){0,3}$/;
+export const HARNESS = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 export const PROMPT_MAX = 2000;
 export const BATTLE_ID = /^[a-f0-9]{20}$/;
 export const ACCOUNT_KEY = /^emp_[a-f0-9]{64}$/;
@@ -32,11 +38,12 @@ export type Priority=keyof typeof PRIORITIES;
 export interface Directive {id:string; priority:Priority}
 export const scoreLine = (r: RecordLine) => `${r.wins}W · ${r.losses}L · ${r.draws}D`;
 export function games(r: RecordLine) { return r.wins + r.losses + r.draws; }
-export const RUNNERS = ["agent", "claude-cli", "codex-cli", "compatible", "gateway", "openai", "anthropic"] as const;
+export const HOSTED_MODEL = "MiniMax-M3.1-Flash";
+export const RUNNERS = ["agent", "claude-cli", "codex-cli", "compatible", "minimax"] as const;
 export type Runner = typeof RUNNERS[number];
 export const RUNNER_NAMES: Record<Runner,string> = {
   agent:"Local agent", "claude-cli":"Claude Code", "codex-cli":"Codex CLI", compatible:"Compatible",
-  gateway:"Vercel AI Gateway", openai:"OpenAI", anthropic:"Anthropic",
+  minimax:"MiniMax",
 };
 export async function fingerprint(prompt: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt.trim()));
@@ -53,6 +60,7 @@ export interface Identity {
   revision: number;
   runner: Runner | "cpu";
   model: string;
+  harness?: string;
 }
 export interface Commander extends Identity, Standing {
   published: boolean;
@@ -78,12 +86,13 @@ export interface Ticket {
 export interface Account extends Profile {
   access: "owner" | "agent" | "unclaimed";
   linked: boolean;
+  linkUntil?: number;
   passkey: boolean;
   temporary: boolean;
   enlisted?: string;
   active: MatchSummary | null;
   ongoing: MatchSummary[];
-  invitations: { handle:string; name:string; until:number }[];
+  invitations: { id:string; handle:string; name:string; until:number }[];
   waiting: Ticket | null;
 }
 export interface ClaimInfo { id:string; handle:string; until:number }
@@ -106,14 +115,26 @@ export interface MatchSummary extends MatchInfo {
   counted?: boolean;
 }
 export interface Spectacle extends MatchSummary { turns: Turn[]; delay: number; archived?: true }
+export interface ModelUsage { calls:number; reported:number; inputTokens:number; outputTokens:number }
+export interface Allowance { enabled:boolean; remaining:number; reset?:number }
+export interface Directory { players:Owner[]; total:number; next:number|null }
 export interface Duel extends Position {
   match: MatchSummary;
   seat: PlayerId;
   rejected?: number;
-  plan?: string;
+  usage?: ModelUsage;
   directive?: Directive;
 }
+export interface ModelStanding extends RecordLine {
+  model:string;
+  hosted:boolean;
+  points:number;
+  commanders:number;
+  players:number;
+  harnesses:string[];
+}
 export interface Leaderboard {
+  models:ModelStanding[];
   players: Owner[];
   commanders: Commander[];
   live: MatchSummary[];

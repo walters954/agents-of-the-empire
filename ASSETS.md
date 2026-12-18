@@ -10,6 +10,7 @@ Every piece of art and sound in Agents of the Empire, where it came from, and it
 | Azure and Ember portraits | `viewer/assets/commanders.webp` | Created with OpenAI image generation for this project. [Prompt](docs/art-prompts.md#opposing-commanders) | Included under AGPL-3.0 |
 | Arcade lettering and button icons | `viewer/assets/wordmark.svg` and `viewer/game/icons.ts` | Custom grid lettering and pixel paths made for this project | AGPL-3.0 |
 | Pixel art, terrain, board animation and combat effects | `viewer/art/realm.js` and `viewer/game/board.ts` | Original 20×20 sprites and procedural drawing code made for this project | AGPL-3.0 |
+| Watchtower skyline, waterfront, buildings and couriers | `viewer/game/city.ts` | Original pixel art drawn on canvas from game traffic | AGPL-3.0 |
 | Classic pixel style | Hand-placed 14×14 sprites in `viewer/art/pixel.js` | Made for this project | AGPL-3.0 |
 | Smooth vector style | Drawn in code in `viewer/art/vector.js` | Made for this project | AGPL-3.0, same as the repo |
 | Tabletop style | Drawn in code in `viewer/art/tabletop.js` | Made for this project | AGPL-3.0, same as the repo |

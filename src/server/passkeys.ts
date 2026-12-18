@@ -24,7 +24,7 @@ export async function passkeys(store:Store,d:Message,auth:string|null,url:URL,no
   const origin=url.origin, rpID=url.hostname;
   if(url.protocol!=="https:"&&rpID!=="localhost")throw new ApiError(400,"Use HTTPS or localhost for passkeys.");
   if(d.op==="registerOptions" || d.op==="loginOptions") {
-    const r=(await registry(store)).value;
+    const r=(await registry(store,{digest})).value;
     const owner=d.op==="registerOptions"?requireOwner(r,digest,now):undefined;
     if(owner?.passkey)throw new ApiError(409,"This player already has a passkey.");
     if(!owner && authenticated(r,digest,now))throw failed();
@@ -54,7 +54,7 @@ export async function passkeys(store:Store,d:Message,auth:string|null,url:URL,no
       .catch(()=>{throw failed();});
     if(!verified.verified)throw failed();
     const {credential}=verified.registrationInfo;
-    return change(store,r=>{
+    return change(store,{digest,passkey:credential.id,account:true},r=>{
       const m=requireOwner(r,digest,now);
       if(m.passkey||r.members.some(member=>member.passkey?.id===credential.id))throw failed();
       m.passkey={id:credential.id,publicKey:Buffer.from(credential.publicKey).toString("base64url"),
@@ -63,13 +63,13 @@ export async function passkeys(store:Store,d:Message,auth:string|null,url:URL,no
     });
   }
   const response=d.response as unknown as AuthenticationResponseJSON;
-  const source=(await registry(store)).value.members.find(m=>m.passkey?.id===response.id)?.passkey;
+  const source=(await registry(store,{passkey:response.id})).value.members.find(m=>m.passkey?.id===response.id)?.passkey;
   if(!source || source.origin!==origin || source.userId!==response.response?.userHandle)throw failed();
   const verified=await verifyAuthenticationResponse({...checks,response,credential:{
     id:source.id, counter:source.counter,publicKey:new Uint8Array(Buffer.from(source.publicKey,"base64url")),
   }}).catch(()=>{throw failed();});
   if(!verified.verified)throw failed();
-  return change(store,r=>{
+  return change(store,{digest,passkey:source.id,account:true},r=>{
     const m=r.members.find(member=>member.passkey?.id===source.id);
     if(!m?.passkey || m.passkey.publicKey!==source.publicKey || m.passkey.counter!==source.counter ||
        authenticated(r,digest,now))throw failed();

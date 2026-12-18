@@ -2,7 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "functions": { "api/arena.ts": { "maxDuration": 60 }, "api/league.ts": { "maxDuration": 60 } },
+  "functions": { "api/arena.ts": { "maxDuration": 60 }, "api/league.ts": { "maxDuration": 60 }, "api/agent.ts": { "maxDuration": 60 } },
+  "rewrites": [
+    {"source":"/docs","destination":"/viewer/docs.html"},
+    {"source":"/calls","destination":"/index.html"}
+  ],
   "headers": [
     {
       "source": "/(.*)",

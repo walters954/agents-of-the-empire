@@ -7,6 +7,8 @@ import { join, normalize, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { compile, files, folders } from "./build.mjs";
+import { callsEndpoint, observer } from "../src/server/traffic.ts";
+import { hostedConfig } from "../src/server/allowance.ts";
 import { createLeague } from "../src/server/league.ts";
 import { createApi } from "../src/server/api.ts";
 import { LocalStore } from "../src/server/store.ts";
@@ -16,8 +18,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const host = process.env.HOST || "127.0.0.1";
 const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
 const store = new LocalStore();
-const api = createApi(store, loopback);
-const league = createLeague(new LocalFiles(join(root, ".arena-local")));
+const localLeague = new LocalFiles(join(root, ".arena-local"));
+const league = createLeague(localLeague,fetch,Date.now,hostedConfig());
+const observe = observer(localLeague);
+const services = new Map([
+  ["/api/arena",observe("arena",createApi(store,loopback))],
+  ["/api/league",observe("league",league)], ["/api/agent",observe("agent",league)],
+  ["/api/calls",callsEndpoint(localLeague)],
+]);
 const port = Number(process.env.PORT ?? 5173);
 const types = { ".md": "text/plain; charset=utf-8", ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".jpg": "image/jpeg", ".txt": "text/plain; charset=utf-8" };
 const replaysDir = join(root, "replays");
@@ -86,12 +94,13 @@ createServer(async (req, res) => {
     if (loopback && !["127.0.0.1", "localhost", "[::1]", "agents-of-the-empire.localhost", "prompt-commanders.localhost"].includes(url.hostname)) {
       return res.writeHead(403).end("Unknown host");
     }
-    if (url.pathname === "/api/arena" || url.pathname === "/api/league") {
+    const service=services.get(url.pathname);
+    if (service) {
       const request = new Request(url, {
         method: req.method, headers: req.headers,
         ...(!["GET", "HEAD"].includes(req.method) && { body: Readable.toWeb(req), duplex: "half" }),
       });
-      const response = await (url.pathname === "/api/league" ? league : api)(request, req.socket.remoteAddress);
+      const response = await service(request, req.socket.remoteAddress);
       res.writeHead(response.status, Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()));
       return;
     }
@@ -105,7 +114,8 @@ createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(files));
       return;
     }
-    const rel = url.pathname === "/" ? "viewer/index.html" : normalize(decodeURIComponent(url.pathname.slice(1)));
+    const aliases = {"/":"viewer/index.html","/docs":"viewer/docs.html","/docs/":"viewer/docs.html","/calls":"viewer/index.html"};
+    const rel = aliases[url.pathname] ?? normalize(decodeURIComponent(url.pathname.slice(1)));
     const publicFile = rel === "viewer/index.html" || files.includes(rel) || folders.some(dir => rel.startsWith(dir + sep));
     const replay = loopback && /^replays\/(live\/)?[\w.-]+\.json$/.test(rel);
     const path = publicFile || replay ? join(root, rel) : join(root, "dist", rel);

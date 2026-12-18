@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newToken, type RoomView } from "./arena/protocol.ts";
+import { newToken } from "./arena/protocol.ts";
+import { checkPlan, hostedConfig, allowance, reserve } from "./server/allowance.ts";
 import { createApi } from "./server/api.ts";
 import { LocalStore, readForUpdate } from "./server/store.ts";
 
@@ -9,26 +10,11 @@ const personal = "personal-placeholder";
 const options = { field:"valley", rounds:15 };
 const turn = {op:"model", options, turns:[], key:personal, provider:"openai", model:"test-mini"};
 const sponsored = { ...turn, provider:"shared" };
-const gather = {tool:"gather",unit_id:"Aw2"};
-const reply = { thoughts:"Gather for training.", plan:"Gather again.", actions:[gather] };
-
 type Api = ReturnType<typeof createApi>;
 const send = (api:Api,body:unknown,ip="player",token?:string) => api(new Request(origin+"/api/arena",{
   method:"POST", headers:{ "content-type":"application/json", origin, ...(token && {authorization:"Bearer "+token}) },
   body:JSON.stringify(body),
 }),ip);
-
-function stub(answer:object = reply) {
-  const calls: {url:string;headers:Headers;body:string}[] = [];
-  const request: typeof fetch = async (url,init) => {
-    assert.equal(init?.redirect,"error");
-    calls.push({url:String(url),headers:new Headers(init?.headers),body:String(init?.body)});
-    const content = JSON.stringify(answer);
-    return Response.json(String(url).includes("anthropic") ?
-      {content:[{type:"text",text:content}]} : {choices:[{message:{content}}]});
-  };
-  return {calls,request};
-}
 
 test("GET advertises capabilities without exposing credentials, with no paid default",async () => {
   for (const store of [new LocalStore(),null]) {
@@ -52,96 +38,51 @@ test("requests require a same-origin JSON POST with a bounded body",async () => 
   assert.equal((await call("POST","x".repeat(96*1024+1),json)).status,413);
 });
 
-test("personal keys go only to the selected fixed provider and never enter a prompt, turn or saved game",async () => {
-  const {calls,request} = stub({...reply,plan:personal,thoughts:personal,actions:[gather,gather,{tool:"unknown"}]});
-  const api = createApi(null,false,request);
-  const providers = [
-    ["gateway","openai/test-mini","https://ai-gateway.vercel.sh/v1/chat/completions"],
-    ["openai","test-mini","https://api.openai.com/v1/chat/completions"],
-    ["anthropic","test-mini","https://api.anthropic.com/v1/messages"],
-  ];
-  for (const [provider,model,url] of providers) {
-    const res = await send(api,{...turn,provider,model,order:"attack",mission:"a".repeat(2200)});
-    const response = await res.text();
-    assert.equal(res.status,200,response);
-    assert.ok(!response.includes(personal));
-    const data = JSON.parse(response);
-    assert.equal(data.sharedRemaining,undefined);
-    assert.deepEqual(data.actions,[{type:"gather",unit_id:"Aw2"}]);
-    assert.equal(data.rejected,2);
-    const call = calls.at(-1)!;
-    assert.equal(call.url,url);
-    assert.ok(!call.body.includes(personal));
-    assert.ok(!call.body.includes("a".repeat(2001)));
-    assert.ok(!call.body.includes("Bw5"));
-    const payload = JSON.parse(call.body);
-    assert.equal(payload.model,model);
-    assert.match(payload.messages.at(-1).content,/TURN 1 of 15/);
-    assert.match(payload.messages.at(-1).content,/Command points: 0/);
-    if (provider==="anthropic") {
-      assert.equal(payload.output_config.format.type,"json_schema");
-      assert.equal(call.headers.get("x-api-key"),personal);
-    } else {
-      assert.equal(payload.response_format.json_schema.strict,true);
-      assert.equal(call.headers.get("authorization"),"Bearer "+personal);
-    }
-  }
-  for (const bad of [{model:"https://invalid.example"},{provider:"local"},{provider:"gateway"},{key:""},{turns:[{actions:[{type:"gather",unit_id:"Bw5"}]}]}])
-    assert.equal((await send(api,{...turn,...bad})).status,400);
-  assert.equal(calls.length,3);
-});
 
-test("a host key in the server environment cannot be used by visitors", async () => {
-  const original = process.env.AI_GATEWAY_API_KEY;
-  try {
-    process.env.AI_GATEWAY_API_KEY = "operator-placeholder";
-    const {calls,request} = stub();
-    const api = createApi(new LocalStore(),false,request);
-    for (const provider of ["shared","gateway","openai"]) {
-      assert.equal((await send(api,{...sponsored,provider,key:"",model:"example/test"})).status,400);
-    }
-    assert.equal(calls.length,0);
-    assert.equal((await send(api,turn)).status,200);
-    assert.equal(calls[0].headers.get("authorization"),"Bearer "+personal);
-  } finally {
-    if (original === undefined) delete process.env.AI_GATEWAY_API_KEY;
-    else process.env.AI_GATEWAY_API_KEY = original;
-  }
-});
-
-test("server rebuilds a room observation from its own state and checks whose turn it is before spending",async () => {
-  const {calls,request} = stub();
-  const api = createApi(new LocalStore(),false,request);
-  const a = newToken(), b = newToken();
-  const player = {name:"Player",control:"AI model"};
-  const host:RoomView = await (await send(api,{op:"create",options,player},"one",a)).json();
-  const code = host.code;
-  const data = { ...turn, code, version:2, turns:[{actions:[]}], options:{rounds:40} };
-  assert.equal((await send(api,data,"one",a)).status,409);
-  await send(api,{op:"join",player,code},"two",b);
-  assert.equal((await send(api,data,"two",b)).status,409);
-  assert.equal((await send(api,data)).status,401);
-  assert.equal((await send(api,{...data,version:1},"one",a)).status,409);
-  assert.equal((await send(api,data,"one",a)).status,200);
-  assert.equal(calls.length,1);
-  assert.match(calls[0].body,/TURN 1 of 15. You are player A/);
-  assert.ok(!calls[0].body.includes(a));
-  const view = await (await send(api,{op:"state",code},"one",a)).json();
-  assert.equal(view.index,0,"proposal must not submit or advance the turn");
-});
-
-test("errors redact credentials and unsupported model output leaves the player in control",async () => {
-  const failures: (typeof fetch)[] = [
-    async () => { throw new Error(personal); },
-    async () => new Response(personal,{status:401}),
-    async () => Response.json({choices:[{message:{content:personal}}]}),
-    stub({...reply,actions:[{tool:"gather",unit_id:"Bw5"}]}).request,
-  ];
-  for (const request of failures) {
-    const response = await send(createApi(new LocalStore(),false,request),turn);
-    assert.equal(response.status,502);
+test("private rooms and solo play cannot forward model credentials",async()=>{
+  const api=createApi(new LocalStore());
+  for(const provider of ["openai","gateway","shared","minimax","anthropic"]){
+    const response=await send(api,{...turn,provider});
+    assert.equal(response.status,400);
     assert.ok(!(await response.text()).includes(personal));
   }
+  assert.equal((await send(api,{op:"model"})).status,400);
+  assert.equal((await send(api,{op:"create",player:{control:"AI model",name:"legacy"},options},"local",newToken())).status,400);
+});
+
+test("a plan key has two quota safeguards and never falls back to a regular account key",async()=>{
+  assert.equal(hostedConfig({MINI_MAX_API_KEY:"never-used"}),undefined);
+  assert.equal(hostedConfig({MINI_MAX_M_PLAN_API_KEY:"sk-api-never-used"}),undefined);
+  assert.equal(hostedConfig({MINI_MAX_M_PLAN_API_KEY:"secret",MINIMAX_HOSTED:"0"}),undefined);
+  const quota=(interval:string,weekly:string,pool="general"):typeof fetch=>async(url,init)=>{
+    assert.equal(String(url),"https://api.minimax.io/backend/account/token_plan/remains_percent");
+    assert.equal(new Headers(init?.headers).get("authorization"),"Bearer test");
+    assert.equal(init?.redirect,"error");
+    return Response.json({base_resp:{status_code:0},model_remains:[{model_name:pool,
+      current_weekly_status:1,current_interval_status:1,current_weekly_used_percent:weekly,current_interval_used_percent:interval}]});
+  };
+  await checkPlan("test",quota("69%","79%"));
+  for(const f of [quota("70%","1%"),quota("0%","80%"),quota("unknown","0%"),quota("0%","0%","other"),async()=>new Response(null,{status:429})])
+    await assert.rejects(checkPlan("test",f),/paused/);
+  const host={key:"test",checkPlan:async()=>{}};
+  const store=new LocalStore();
+  const time=Date.now(), period=5*3600000+1;
+  assert.equal((await allowance(store,undefined,"a",time)).enabled,false);
+  for(let i=0;i<14;i++)await reserve(store,host,"a",time);
+  const race=await Promise.allSettled([reserve(store,host,"a",time),reserve(store,host,"a",time)]);
+  assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
+  const a=await allowance(store,host,"a",time);
+  assert.equal(a.remaining,0);
+  assert.equal(a.reset,time+period-1);
+  for(const handle of ["b","c","d"])for(let i=0;i<15;i++)await reserve(store,host,handle,time);
+  await assert.rejects(reserve(store,host,"e",time),/limit/);
+  assert.equal((await allowance(store,host,"e",time+period)).remaining,15);
+  for(const t of [time+period,time+2*period])for(const h of ["a","b","c","d"])
+    for(let i=0;i<15;i++)await reserve(store,host,h,t);
+  await assert.rejects(reserve(store,host,"a",time+3*period),/limit/);
+  for(const h of ["e","f"])for(let i=0;i<15;i++)await reserve(store,host,h,time+3*period);
+  await assert.rejects(reserve(store,host,"g",time+3*period),/limit/);
+  await reserve(store,host,"a",time+7*86400000);
 });
 
 test("room writes use strong validators, refresh weak downloads and cannot overwrite an intervening turn",async () => {

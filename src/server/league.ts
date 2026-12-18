@@ -1,19 +1,23 @@
 import { activeSide, advance, begin, parseTurn, position, resign, resolvedAction, type Battle, type Turn } from "../arena/match.ts";
-import { BATTLE_ID, DELAY, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type Priority, type Spectacle } from "../arena/league.ts";
+import { BATTLE_ID, DELAY, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type ModelUsage, type Priority, type Spectacle } from "../arena/league.ts";
 import { propose } from "../arena/commander.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { CpuCommander } from "../cpu.ts";
 import type { PlayerId } from "../rules.ts";
 import { applyAction, score } from "../sim.ts";
-import { personalTurn } from "./ai.ts";
+import { recordSurvey } from "./feedback.ts";
+import type { Feedback } from "../arena/insights.ts";
+import { miniMaxTurn } from "./ai.ts";
+import { allowance, reserve, type Hosted } from "./allowance.ts";
 import { passkeyOps, passkeys } from "./passkeys.ts";
+import { agentGuide, agentRequest } from "./agents.ts";
 import { payload, send, throttle } from "./api.ts";
 import { authenticated, digestOf, findEntry, findMember, profiles, registry, report, requireOwner, standings, type Message, type Registry } from "./rankings.ts";
 import { hash } from "./rooms.ts";
 import type { Store } from "./store.ts";
 
-type Secret = { fingerprint: string };
-interface Game {
+type Secret = { fingerprint: string; usage?:ModelUsage };
+export interface Game {
   match: MatchInfo;
   seats: {A: Secret; B: Secret | null};
   battle: Battle;
@@ -66,11 +70,15 @@ async function settle(store: Store, g: Game) {
   }
 }
 
-async function save(store: Store, g: Game, etag: string | undefined, now: number) {
+async function save(store: Store, g: Game, etag: string | undefined, now: number, digest:string) {
   g.updated = now;
   delete g.pending;
   if(g.battle.game.winner)delete g.directives;
   g.battle.game.events = g.battle.game.events.slice(-120);
+  if(store.league){
+    if(!await store.league.commitBattle(summary(g),g,etag,digest))throw stale();
+    return;
+  }
   if (!await store.save(file(g.match.id),g,etag,"permanent")) throw stale();
   if (g.battle.game.winner) await settle(store,g);
   else await report(store,summary(g));
@@ -80,7 +88,7 @@ async function load(store: Store, id: string, write: boolean, known?:Registry) {
   const row = await store.read<Game>(file(id),write);
   let g = row?.value;
   if (!g) {
-    const r=known??(await registry(store)).value;
+    const r=known??(await registry(store,{match:id})).value;
     if (!r.active.some(m=>m.id===id)) {
       for(const member of r.members) {
         const result=member.results?.find(m=>m.id===id);
@@ -95,6 +103,7 @@ async function load(store: Store, id: string, write: boolean, known?:Registry) {
 }
 
 async function board(store: Store, now: number): Promise<Leaderboard> {
+  if(store.league)return store.league.standings(now);
   return standings((await registry(store)).value,now);
 }
 
@@ -107,15 +116,15 @@ function watch(g: Game): Spectacle {
 }
 
 function view(g: Game, seat: PlayerId): Duel {
-  return { seat, match:summary(g), ...position(g.battle,seat), directive:g.directives?.[seat] };
+  return { seat, match:summary(g), ...position(g.battle,seat), directive:g.directives?.[seat], usage:g.seats[seat]?.usage };
 }
 
-async function battle(store: Store, d: Message, auth: string | null, now: number, request: typeof fetch, time: () => number) {
+async function battle(store: Store, d: Message, auth: string | null, now: number, request: typeof fetch, time: () => number, host?:Hosted) {
   if (typeof d.id !== "string" || !BATTLE_ID.test(d.id)) throw missing();
   const digest = d.op === "watch" ? undefined : digestOf(auth);
   // Membership is checked for each authenticated request. Revoking a
   // runner immediately removes access to games already in progress.
-  const members=digest ? (await registry(store)).value : undefined;
+  const members=digest ? (await registry(store,{digest,match:d.id})).value : undefined;
   const member=members&&digest?authenticated(members,digest,now):undefined;
   if(digest&&!member) throw new ApiError(403,"This player credential cannot access that battle.");
   const row = await load(store,d.id,d.op !== "watch" && d.op !== "duel",members);
@@ -140,10 +149,10 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
   }
   if (game.winner || d.index !== turns.length) throw stale();
   const agent = g.match.agents[seat];
-  const hosted = ["gateway","anthropic","openai"].includes(agent.runner);
+  const hosted = agent.runner === "minimax";
   if (d.op==="order") {
     requireOwner(members!,digest!,now);
-    if(hosted)throw new ApiError(400,"Give orders from the connected browser model.");
+    if(hosted)throw new ApiError(400,"Give orders from the MiniMax battle page.");
     if(g.pending && g.pending.until>now)throw new ApiError(409,"A commander is already thinking. Send this priority after the turn.");
     if((g.directives?.[seat]?.id??null)!==d.previous)throw stale();
     if(d.priority===null) {
@@ -160,21 +169,25 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
   }
   if (d.op === "concede") {
     resign(g.battle,seat);
-    await save(store,g,etag,now);
+    await save(store,g,etag,now,digest!);
     return view(g,seat);
   }
   if (activeSide(turns.length) !== seat) throw new ApiError(409,"Wait for the other commander.");
   let turn: Turn;
-  let plan: string | undefined;
   let rejected = 0;
+  let survey:Feedback|undefined;
   if (d.op === "think") {
     if (!hosted) throw new ApiError(400,"This commander runs on your computer.");
+    requireOwner(members!,digest!,now);
     const mission = typeof d.mission === "string" ? d.mission.trim() : "";
     if (mission.length > PROMPT_MAX || hash(mission) !== g.seats[seat]!.fingerprint)
       throw new ApiError(400,"Use this commander revision’s original strategy.");
+    if (/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(mission))
+      throw new ApiError(400,"Remove credentials from the strategy.");
     const ordered = typeof d.order === "string" && !!d.order.trim();
+    if(ordered && !Object.hasOwn(PRIORITIES,d.order as string))throw new ApiError(400,"Choose one tactical priority.");
     if (ordered && !game.players[seat].cp) throw new ApiError(400,"No command points left.");
-    // Claim this turn before billing the player's provider. A second tab or
+    // Claim this turn before reserving a site-funded call. A second tab or
     // concurrent retry must fail before inference, even on a different server.
     // This short lease only protects inference. It never expires a game.
     if (g.pending && g.pending.until > now) throw new ApiError(409,"A model call is already in progress for this turn. Check again in a minute.");
@@ -185,18 +198,23 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     if (owned?.value.pending?.id!==lease.id) throw stale();
     etag=owned.etag;
     delete g.pending;
-    const proposal = await personalTurn({
-      provider:agent.runner, model:agent.model, key:d.key, mission, order:d.order, plan:d.plan,
-    },position(g.battle,seat),request).catch(async error=>{
+    const proposal = await (async()=>{
+      const key=await reserve(store,host,agent.handle,time());
+      if(time()>=lease.until-33_000)throw new ApiError(503,"MiniMax is busy. Your turn is saved.");
+      return miniMaxTurn(key,mission,ordered?PRIORITIES[d.order as Priority]:"",position(g.battle,seat),request);
+    })().catch(async error=>{
       // Conditional release, so a concurrent resignation always wins.
       await store.save(path,g,etag,"permanent").catch(()=>false);
       throw error;
     });
     turn = { actions:proposal.actions, ordered };
-    plan = proposal.plan;
+    const usage=g.seats[seat]!.usage??={calls:0,reported:0,inputTokens:0,outputTokens:0};
+    for (const k of Object.keys(proposal.usage) as (keyof ModelUsage)[]) usage[k]+=proposal.usage[k];
     rejected = proposal.rejected;
+    survey=proposal.survey;
   } else {
-    if (hosted) throw new ApiError(403,"This commander only accepts model turns.");
+    if (hosted) throw new ApiError(403,"This commander only accepts arena model turns.");
+    if(member?.agentHash!==digest)throw new ApiError(403,"Your agent controls this commander. Send a priority instead.");
     const input = parseTurn(d.turn);
     if (!input || d.control !== undefined) throw new ApiError(400,"Submit a move list from the registered agent.");
     if(g.directives?.[seat] && g.directives[seat].id===d.orderId) {
@@ -218,15 +236,21 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     const response = await propose(cpu,position(g.battle,"B"));
     advance(g.battle,{actions:response.actions, ordered:false});
   }
-  await save(store,g,etag,time());
-  return { ...view(g,seat), rejected, plan };
+  await save(store,g,etag,time(),digest!);
+  // Count the opening survey only after the move commits. A reporting
+  // outage must not be mistaken for a failed move or trigger a paid retry.
+  if(survey)await recordSurvey(store,agent,agent.id,survey,time()).catch(()=>{});
+  return { ...view(g,seat), rejected };
 }
 
 const duelOps = new Set(["watch","duel","play","think","concede","order"]);
-export function createLeague(store: Store | null, request = fetch, time = Date.now) {
+export function createLeague(store: Store | null, request = fetch, time = Date.now, host?:Hosted) {
   const limit = throttle();
   return async (req: Request, ip: string) => {
     try {
+      const url=new URL(req.url);
+      const direct=url.pathname==="/api/agent";
+      if(direct&&req.method==="GET")return send(agentGuide(url.origin));
       if (!store) throw new ApiError(503,"Arena storage is offline. Local practice is available.");
       if (req.method === "GET") {
         limit(ip,"board");
@@ -234,14 +258,26 @@ export function createLeague(store: Store | null, request = fetch, time = Date.n
       }
       if (req.method !== "POST") throw new ApiError(405,"Use a JSON POST.");
       const origin = req.headers.get("origin");
-      if (origin && origin !== new URL(req.url).origin) throw new ApiError(403,"Open the arena on this site.");
+      if (origin && origin !== url.origin) throw new ApiError(403,"Open the arena on this site.");
       const d = await payload(req);
       limit(ip,d.op);
       const auth = req.headers.get("authorization");
+      if((d.key!==undefined && d.op!=="delegate") || d.provider!==undefined || d.apiKey!==undefined)
+        throw new ApiError(400,"Do not send provider credentials to the arena.");
+      if(direct)return send(await agentRequest(store,d,auth,time(),url.origin,
+        data=>battle(store,data,auth,time(),request,time,host) as Promise<Duel>));
+      if(d.op==="allowance" || (d.op==="enlist"&&d.runner==="minimax")){
+        const digest=digestOf(auth);
+        const member=requireOwner((await registry(store,{digest})).value,digest,time());
+        const available=await allowance(store,host,member.owner.handle,time());
+        if(d.op==="allowance")return send(available);
+        if(!available.enabled)throw new ApiError(503,"Arena MiniMax is offline. You can play with a local agent.");
+        if(!available.remaining)throw new ApiError(429,"The MiniMax turn limit has been reached. Come back after the allowance resets.");
+      }
       if (typeof d.op==="string" && passkeyOps.has(d.op))
         return send(await passkeys(store,d,auth,new URL(req.url),time()));
       if (typeof d.op === "string" && duelOps.has(d.op))
-        return send(await battle(store,d,auth,time(),request,time));
+        return send(await battle(store,d,auth,time(),request,time,host));
       return send(await profiles(store,d,auth,time()));
     } catch (error) {
       if (error instanceof ApiError) return send({error:error.message},error.status);
