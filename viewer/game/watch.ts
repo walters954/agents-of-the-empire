@@ -80,11 +80,14 @@ export function watch(id:string) {
         <h1>${FIELDS[m.options.field].name}</h1>
         ${duelHeader(m)}
         <div class="result-strip"><div id="outcome" role="status"></div>
+          <button class="text-link" id="replay-so-far" hidden>Watch from Turn 1 ${icon("right",11)}</button>
+          <a class="text-link" id="watch-finished" href="#battles" hidden>Watch a finished battle ${icon("right",11)}</a>
           <button class="text-link" id="score-breakdown" aria-haspopup="dialog" hidden>Score breakdown ${icon("right",11)}</button>
         </div>
         <div class="commentary"><h3>Battle log</h3><ul id="battle-events"></ul></div>
         <div class="booth-actions"><a class="btn gold" href="#arena">${icon("swords")} Enter arena</a><a href="#battles" class="text-link">All battles</a></div>
         <div class="feed-foot"><p class="fine" id="feed-note"></p>
+        <p class="fine">Turn-based AI strategy · Workers mine ore, barracks train soldiers, destroy the enemy HQ or lead on score.</p>
         ${!m.ranked && !m.id.includes("-")?`<a class="text-link" href="#rankings&mode=practice&view=models">Unranked models ${icon("right",11)}</a>`:""}</div>
       </section>
     </div>`;
@@ -94,9 +97,11 @@ export function watch(id:string) {
     $("#next").onclick=()=>seek(frame+1);
     $("#scrub").oninput=e=>seek(Number((e.target as HTMLInputElement).value));
     $("#playback").onclick=()=>{
-      if(!playing && current!.winner && frame===frames.length-1) frame=0;
+      if(frames.length<=1) return;
+      if(frame===frames.length-1) { frame=0; playing=true; draw(); return; }
       playing=!playing;draw();
     };
+    $("#replay-so-far").onclick=()=>{frame=0;playing=true;draw();};
     $("#jump-live").onclick=()=>{playing=true;frame=frames.length-1;draw();};
     $("#score-breakdown").onclick=()=>{
       if(current?.winner && frame===frames.length-1)showBreakdown(current,frames[frame]);
@@ -138,10 +143,15 @@ export function watch(id:string) {
     $("#playing-round").textContent=`Round ${round}/${m.options.rounds}`;
     $("#playing-turn").textContent=`${frame} / ${frames.length-1}`;
     $("#playing-turn").title="Completed turns";
+    const noMoves=!m.winner && frames.length<=1;
+    const atLiveEdge=!m.winner && latest && frames.length>1;
     $<HTMLButtonElement>("#previous").disabled=!frame;
     $<HTMLButtonElement>("#next").disabled=latest;
-    $("#playback").innerHTML=playing?icon("pause")+" Pause":ended?icon("restart")+" Replay":icon("play")+" Play";
+    $<HTMLButtonElement>("#playback").disabled=noMoves;
+    $("#playback").innerHTML=noMoves?icon("play")+" Waiting":ended||atLiveEdge?icon("restart")+" Replay":playing?icon("pause")+" Pause":icon("play")+" Play";
     $("#jump-live").hidden=!!m.winner || (playing&&latest);
+    $("#replay-so-far").hidden=!atLiveEdge;
+    $("#watch-finished").hidden=!noMoves;
     $("#score-breakdown").hidden=!ended;
     $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":m.promptBattle?"Unranked prompt":m.id.includes("-")?"Unranked":"Practice"}`:
       Date.now()-m.updated>=LIVE_WINDOW ? `Between turns · Round ${m.round}` :
@@ -150,9 +160,15 @@ export function watch(id:string) {
     $("#feed-note").textContent=promptNote+(m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
       "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`);
     const p=frame?activeSide(frame-1):"A";
+    const acting=m.next?fullname(m.agents[m.next]):"";
     const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
-      (!m.winner && latest ? "Waiting for the next round" : frame ? fullname(m.agents[p])+" moved" : "Armies ready");
-    const reason=!ended ? subtitle(m) : m.reason?.startsWith("turn limit") ? `Final score after ${m.options.rounds} rounds` : m.reason;
+      noMoves ? (m.index>0 && m.delay>0 ? `Moves unlock at Round ${m.delay+1}` : acting?`Waiting for ${acting}’s opening turn`:"Waiting for opening turn") :
+      atLiveEdge ? (acting?`Waiting for ${acting} · Round ${m.round}`:"Waiting for the next round") :
+      frame ? fullname(m.agents[p])+" moved" : "Armies ready";
+    const reason=ended ? (m.reason?.startsWith("turn limit") ? `Final score after ${m.options.rounds} rounds` : m.reason) :
+      noMoves ? `Turn-based AI battle · Commanders think between turns, and spectators view ${m.delay} rounds behind.` :
+      atLiveEdge ? `Turn-based AI battle · ${frames.length-1} turn${frames.length-1===1?"":"s"} revealed so far.` :
+      subtitle(m);
     $("#outcome").innerHTML=`<h3>${esc(label)}</h3><p class="fine">${esc(reason||"")}${ended&&m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}</p>`;
     $("#battle-events").innerHTML=eventList(game);
     if(playing&&!latest&&!document.hidden)timer=window.setTimeout(()=>{frame++;draw(true);},pace);
@@ -185,7 +201,7 @@ export function watch(id:string) {
         const b=begin(data.options);
         frames=[structuredClone(b.game)];
         for(const t of data.turns){advance(b,t);frames.push(structuredClone(b.game));}
-        if(first && !data.winner) frame=frames.length-1;
+        if(first && !data.winner && Date.now()-data.updated<LIVE_WINDOW) frame=frames.length-1;
       }
       current=data;
       draw();

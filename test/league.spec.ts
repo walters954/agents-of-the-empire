@@ -340,7 +340,11 @@ test("spectators can find live games, follow delayed moves and see separate rank
   await expect(page.locator("#live-panel")).toContainText("1 live");
   await page.locator("#live-panel .bout").click();
   await expect(page.locator("#playing-turn")).toHaveText("2 / 2");
+  await expect(page.locator("#playback")).toContainText("Replay");
+  await expect(page.locator("#replay-so-far")).toBeVisible();
   await expect(page.locator("#feed-note")).toContainText("2 rounds behind");
+  await page.locator("#replay-so-far").click();
+  await expect(page.locator("#playback")).toContainText("Pause");
   tick(LIVE_WINDOW+1);
   await page.goto("/#battles");
   await expect(page.locator("#live-panel")).toContainText("Between turns");

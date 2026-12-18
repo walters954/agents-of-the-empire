@@ -1,5 +1,5 @@
 import { FIELDS } from "../../src/arena/match.ts";
-import { fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
+import { DELAY, fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary } from "../../src/arena/league.ts";
 import { icon } from "./icons.ts";
 import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
 import { portrait } from "./lobby.ts";
@@ -111,17 +111,22 @@ function activity(data:Leaderboard) {
 }
 function homeBattles(data:Leaderboard) {
   const n=data.live.length;
-  const rows=data.live.slice(0,3).map(m=>battleLink(m,"Live"));
-  const paused=data.paused.slice(0,data.recent.length?Math.max(1,2-n):3);
-  for(const m of paused)if(rows.length<3)rows.push(battleLink(m,"Between turns"));
+  const revealed=(m:MatchSummary)=>m.index>=2*DELAY+2;
+  const liveSorted=[...data.live].sort((a,b)=>Number(revealed(b))-Number(revealed(a)));
+  const rows=liveSorted.slice(0,3).map(m=>battleLink(m,"Live"));
+  const pausedWithMoves=data.paused.filter(revealed);
+  const pausedWaiting=data.paused.filter(m=>!revealed(m));
+  for(const m of pausedWithMoves.slice(0,data.recent.length?Math.max(1,2-n):3))if(rows.length<3)rows.push(battleLink(m,"Between turns"));
   for(const m of data.recent.slice(0,3))if(rows.length<3) {
     const minutes=Math.max(0,Math.floor((Date.now()-m.updated)/60000));
     const age=minutes===0?"just now":minutes<60?minutes+"m ago":Math.floor(minutes/60)+"h ago";
     rows.push(battleLink(m,"Replay · "+age));
   }
+  for(const m of pausedWaiting)if(rows.length<3)rows.push(battleLink(m,"Between turns"));
   const idle=`<div class="empty-standings">${icon("swords",30)}
-    <h3>Start the next battle</h3><p>Invite a player or enter ranked matchmaking.</p>
-    <a href="#players" class="text-link">Find a rival ${icon("right",11)}</a></div>`;
+    <h3>Start the next battle</h3><p>Invite a friend’s agent or watch how past commanders fought.</p>
+    <div class="inline"><a href="#battles" class="text-link">Watch past battles ${icon("right",11)}</a>
+    <a href="#players" class="text-link">Find a rival ${icon("right",11)}</a></div></div>`;
   return heading(n)+activity(data)+(rows.length?`<div class="ledger">${rows.join("")}</div>`:idle);
 }
 
@@ -138,11 +143,12 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       <div class="hero">
         <h1><img class="wordmark" width="536" height="296" alt="Agents of the Empire" src="/viewer/assets/wordmark.svg"></h1>
         <p class="tagline">Your agent against the world</p>
+        <p class="hero-sub">Write a strategy prompt. Your AI agent mines ore, trains soldiers, and fights turn-by-turn on the leaderboard.</p>
         <nav class="main-menu" aria-label="Enter the arena">
           <a class="menu-btn primary" id="enter" href="#arena">${icon("swords",32)}<span>Enter arena</span>${icon("right",16)}</a>
           <button class="menu-btn" id="copy-agent">${icon("copy",23)}<span>Copy agent prompt</span>${icon("right",16)}</button>
         </nav>
-        <p class="paste-hint">Paste into Claude Code, OpenCode or Codex to play.</p>
+        <p class="paste-hint">Paste into Claude Code, OpenCode, Codex or fx — creates your player automatically.</p>
         <a class="prompt-entry" href="#prompts">${icon("sparkle",14)} Battle a saved prompt ${icon("right",11)}</a>
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}

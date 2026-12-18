@@ -6,6 +6,7 @@
 .hero { display: grid; justify-items: center; text-align: center; }
 .hero h1 { width: clamp(262px,min(35vw,43svh),445px); animation: rise .42s both; }
 .hero .tagline { font-size: clamp(24px,3.9svh,36px); margin: clamp(6px,1.3svh,12px) 0 0; }
+.hero .hero-sub { max-width: 540px; margin: 6px auto 0; font-size: 15px; line-height: 1.45; color: #e9f0ff; text-shadow: 1px 1px 2px #050919,0 0 8px #050919; }
 .main-menu { display: flex; justify-content: center; gap: 9px; margin-top: clamp(13px,2.1svh,26px); animation: rise .45s both .06s; }
 .main-menu .menu-btn { width: clamp(210px,19.4vw,275px); padding-inline: 16px; grid-template-columns: 32px 1fr 18px; height: clamp(59px,8.3svh,76px); font-size: clamp(26px,2.35vw,34px); }
 .main-menu .menu-btn:last-child { width: clamp(266px,23.5vw,338px); font-size:clamp(23px,2.02vw,30px); }
@@ -84,6 +85,7 @@
 .empty-standings { display:grid; justify-items:center; text-align:center; gap:5px; align-content:center; min-height:132px; padding:9px 0 6px; }
 .empty-standings h3 { margin-top:4px; }
 .empty-standings p, .empty-standings a { font-size:13px; color: #c4d0ec; }
+.empty-standings .inline { flex-wrap:wrap; justify-content:center; gap:6px 16px; }
 .empty-standings a { color:var(--gold); }
 .hub-links { flex-wrap:wrap; justify-content:center; gap:5px 24px; border: 1px solid #8497c970; background:#0b102dd9; border-radius:7px; padding:1px 17px; box-shadow:0 2px 0 #050b23; }
 .hub-links a { gap:8px; font:400 22px/1 var(--face); min-height:38px; text-shadow:0 2px #050718; }
@@ -132,6 +134,7 @@
   .hero .main-menu .menu-btn:last-child { font-size:clamp(21px,6.4vw,27px); }
   .hero .main-menu .menu-btn:last-child .i-copy { width:20px; height:20px; }
   .hero .tagline { font-size:23px; }
+  .hero .hero-sub { font-size:13px; max-width:92%; }
   .paste-hint { font-size:12px; width:92%; margin:5px auto 0; }
   .hub-links { display:grid; grid-template-columns:repeat(2,auto); gap:0 20px; }
   [data-scene=home] #chrome .tool.labelled#guide span { display:none; }
@@ -402,7 +405,7 @@ input[type=file]::file-selector-button { cursor:pointer; color:#ffe0a4; backgrou
 .feed-foot .text-link { display:inline-flex; gap:5px; align-items:center; font-size:13px; padding-top:5px; }
 .profile .fine .text-link { font-size:inherit; }
 
-.result-strip #score-breakdown { display:inline-flex; align-items:center; gap:5px; min-height:34px; margin-bottom:-6px; font-size:14px; }
+.result-strip #score-breakdown, .result-strip #replay-so-far, .result-strip #watch-finished { display:inline-flex; align-items:center; gap:5px; min-height:34px; margin-bottom:-6px; font-size:14px; }
 .score-report .dialog-head h2 { font-size:clamp(26px,8vw,40px); }
 .score-report table { width:100%; border-collapse:collapse; text-align:center; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .score-report :is(th,td) { padding:7px 2px; }
