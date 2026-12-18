@@ -17,7 +17,7 @@ export function showResults(s: Session, a: Archive, me: PlayerId, saved: boolean
   const reason = a.reason.includes("resigned") ? `${names[a.reason.startsWith("A") ? "A" : "B"]} resigned.` :
     a.reason.includes("destroyed") ? `${names[winner === "A" ? "B" : "A"]} lost their HQ.` : `Decided on score after ${s.options.rounds} rounds.`;
   const top = (p: PlayerId) => `<div class="final-team ${p}">${portrait(p)}<h3>${esc(names[p])}</h3><strong>${replay.scores[p]}</strong></div>`;
-  const row = (text: string, x: number, y: number) => `<div class="stat-line"><b>${x}</b><span>${text}</span><b>${y}</b></div>`;
+  const row = (text: string, x: number, y: number) => `<div class="result-stat"><b>${x}</b><span>${text}</span><b>${y}</b></div>`;
   dialog(result, `<div class="final-scores">${top("A")}<div>${icon("crown",28)}<p>Score</p></div>${top("B")}</div>
     <p class="result-reason">${esc(reason)}</p>
     ${row("Ore gathered",sides.A.gathered,sides.B.gathered)}

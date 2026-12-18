@@ -217,6 +217,14 @@ test("autoplay finishes a short duel, saves the replay and allows a rematch",asy
   await click(page,"#auto");
   await expect(page.locator("#rematch")).toBeVisible({timeout:32_000});
   await expect(page.locator("#modal")).toContainText("Ore gathered");
+  const stats=page.locator("#modal .result-stat");
+  await expect(stats).toHaveCount(4);
+  const centered=await stats.evaluateAll(rows=>rows.every(row=>{
+    const [left,label,right]=Array.from(row.children).map(child=>child.getBoundingClientRect());
+    return left.right<=label.left && label.right<=right.left &&
+      Math.abs(label.left + label.right - left.left - right.right)<2;
+  }));
+  expect(centered).toBe(true);
   const saved = await page.locator('#modal a[href*="replays"]').getAttribute("href");
   expect(saved).toContain("browser%2F");
   await click(page,"#rematch");

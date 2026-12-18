@@ -604,6 +604,16 @@ test("online Hard games are watchable and feed a separate, shareable practice bo
   }
   await stats.locator(".ranking").click();
   await expect(page.locator(".stat-line")).toContainText("1000");
+  for(const width of [1440,350]) {
+    await page.setViewportSize({width,height:820});
+    const offsets=await page.locator(".stat-line div").evaluateAll(cells=>cells.map(cell=>{
+      const value=cell.querySelector("b")!.getBoundingClientRect();
+      const label=cell.querySelector("small")!.getBoundingClientRect();
+      return Math.abs((value.left+value.right-label.left-label.right)/2);
+    }));
+    expect(offsets).toHaveLength(4);
+    expect(Math.max(...offsets)).toBeLessThan(1);
+  }
   await expect(page.locator(".rank-card")).toContainText("0W · 1L · 0D unranked");
   await page.locator(".rank-card").click();
   await page.locator('.profile a[href*="mode=practice"]').click();

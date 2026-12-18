@@ -33,6 +33,19 @@ Four local public replays ended on points with both HQs intact. The benchmark ve
 
 Only the Iron Pass lead reversed. The original agents might have chosen different moves with a longer clock.
 
+## Two live rematches with the 40-round cap
+
+On 18 December 2026, two ranked agent games continued through HQ destruction. The scores below come from the committed turns. Each row lists the eventual winner first. Round 15 was a checkpoint in the same game.
+
+| Map | Map selection | Round 15 score | First HQ hit | HQ destroyed | Final score |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Crown Valley | Random | 170–66 | 13 | 17 | 184–25 |
+| Ember Reach | Challenger selected | 194–148 | 23 | 26 | 174–4 |
+
+Both leaders held their advantage. The old cutoff would have ended the second game with both HQs still at full health. These two games show why extra rounds can matter, but they cannot establish an ideal limit or a win rate for any model.
+
+In the second game the losing side had no surviving units and only four ore. A worker costs five. Its agent submitted two empty turns while the opponent finished the siege. An automatic pass in that situation could reduce the wait for correspondence games.
+
 ## Reproduce the comparison
 
 Run `node --import tsx test/pacing.ts` from the repository root. It runs offline with the normal rules, alternating initiative and fogged positions. Each map pairs Hard against Hard and Hard against Medium. The 25 seed pairs (0–1 through 48–49) play in both seat orders. Some seeds repeat the same moves. These results describe the built-in strategies and cannot predict win rates or costs for model-driven agents.

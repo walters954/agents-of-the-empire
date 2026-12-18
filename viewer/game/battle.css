@@ -129,8 +129,8 @@
 .final-team h3 { font-size: 24px; margin: 7px 0; overflow-wrap: anywhere; }
 .final-team strong { font: 400 38px/1 var(--face); }
 .result-reason { text-align: center; margin: 10px auto 18px; font-size: 15px; }
-.stat-line { display: flex; align-items: center; justify-content: space-between; padding: 6px 14%; border-bottom: 1px solid var(--line); color: #b6c4e4; }
-.stat-line b { display: block; width: 40px; text-align: center; color: var(--paper); }
+.result-stat { display:grid; grid-template-columns:minmax(40px,1fr) auto minmax(40px,1fr); align-items:center; gap:6px; padding:7px 0; text-align:center; border-bottom:1px solid var(--line); color:#b6c4e4; }
+.result-stat b { font-variant-numeric:tabular-nums; color:var(--paper); }
 @media (min-width:1001px) and (max-width:1200px), (min-width:1001px) and (max-height:800px) {
   .arena { --wing: clamp(210px,19.5vw,248px); --board: clamp(460px,min(100svh - 119px,100vw - 84px - 2 * var(--wing)),700px); --gap: 14px; }
   [data-scene=battle] #stage { padding: 16px 12px; }
