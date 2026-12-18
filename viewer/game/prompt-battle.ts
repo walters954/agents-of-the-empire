@@ -13,8 +13,16 @@ export const promptLimits=`<details class="prompt-limits"><summary>MiniMax limit
 export async function promptTarget(id:string,signal:AbortSignal) {
   if(!BATTLE_ID.test(id))throw new Error("Choose a commander who has enabled prompt battles.");
   const {commander}=await read<CommanderPage>({op:"commander",id},signal);
-  if(commander.handle===player())throw new Error("Choose another player’s saved prompt to battle.");
-  if(!commander.promptEnabled)throw new Error("This commander is no longer accepting prompt battles.");
+  if(signal.aborted)return;
+  // Old links still lead to the real commander. Owners can manage the
+  // strategy, and a visitor can issue a live challenge if defense is off.
+  const own=commander.handle===player();
+  if(own||!commander.promptEnabled) {
+    location.replace("#commander="+commander.id);
+    toast(own?"This is your commander. Share the battle link with another player.":
+      "Prompt battles are off. You can still challenge this player.");
+    return;
+  }
   return commander;
 }
 

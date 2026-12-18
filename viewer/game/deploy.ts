@@ -64,6 +64,7 @@ export function deploy(params:URLSearchParams) {
     if(opponentId!==null){
       if(account.waiting)throw new Error("Leave the queue or cancel your ranked challenge before starting a prompt battle.");
       saved=await promptTarget(opponentId,signal);
+      if(!saved)return;
     }
     if(signal.aborted)return;
     const selected=params.get("deploy")||"";

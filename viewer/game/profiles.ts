@@ -201,7 +201,8 @@ function authForm(against:string, signal:AbortSignal, login=false,saved?:Command
     bindKit(against);
   }
   const ready=(account:Account,fresh=false)=>{
-    if(saved)go("deploy"+promptParams(saved.id,selectedMap()));
+    if(saved?.handle===account.owner.handle)location.replace("#commander="+saved.id);
+    else if(saved)go("deploy"+promptParams(saved.id,selectedMap()));
     else dashboard(account,against,fresh);
   };
   const form=$<HTMLFormElement>("#auth-form");
@@ -524,9 +525,11 @@ export function profiles(params:URLSearchParams) {
   async function open() {
     if(opponentId!==null) {
       saved=await promptTarget(opponentId,signal);
+      if(!saved)return;
       const account=player()?await request({op:"me"},undefined,signal):await recoverOwner(signal);
       if(signal.aborted)return;
-      if(account)promptLobby(saved,account);
+      if(account?.owner.handle===saved.handle)location.replace("#commander="+saved.id);
+      else if(account)promptLobby(saved,account);
       else authForm("",signal,params.has("login"),saved);
       return;
     }

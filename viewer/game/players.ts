@@ -9,7 +9,7 @@ export const playerSearch=(against?:string,prompts=false)=>{
   const id=picker?"against":"player-query";
   return `<div class="finder${picker?" compact":""}">
     <label for="${id}" class="field">${prompts?"Search saved prompts":picker?"Find a rival":"Search players"}</label>
-    <div class="search-box">${icon("search",17)}<input type="search" id="${id}" placeholder="${prompts?"Commander name or @player":"Search by player name"}" maxlength="${prompts?23:21}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(against||"")}" aria-controls="player-list"></div>
+    <div class="search-box">${icon("search",17)}<input type="search" id="${id}" placeholder="${prompts?"Name or @player":"Search by player name"}" maxlength="${prompts?23:21}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(against||"")}" aria-controls="player-list"></div>
     <div class="search-caption between"><span class="fine" role="status"></span>
     ${picker?'<a class="text-link" href="#players" target="_blank" rel="noopener">Full directory ↗</a>':'<a href="#rankings" class="text-link">Leaderboard</a>'}</div>
     <div id="player-list"></div>

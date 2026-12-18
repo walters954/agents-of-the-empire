@@ -761,6 +761,10 @@ test("an owner saves without playing, reuses an encrypted strategy and can disab
   await expect(page.locator("#change-defense")).toContainText("Disable");
   const profile=page.url();
   const mine=profile.split("#commander=")[1];
+  await expect(page.locator("#share-defense")).toBeVisible();
+  await page.goto("/#arena&opponentId="+mine);
+  await expect(page).toHaveURL(profile);
+  await expect(page.locator("#change-defense")).toBeVisible();
   expect(calls).toHaveLength(0);
   await page.setViewportSize({width:320,height:690});
   await page.goto("/#arena&opponentId="+rival.id);
@@ -807,6 +811,11 @@ test("an owner saves without playing, reuses an encrypted strategy and can disab
   await fits(page);
   await page.goto("/#commander="+rival.id);
   await expect(page.locator(".defense-record")).toContainText("1W · 0L · 0D");
+  await send(rival.token,{op:"defense",commanderId:rival.id,enabled:false},"/api/agent");
+  await page.goto("/#arena&opponentId="+rival.id);
+  await expect(page).toHaveURL(new RegExp("#commander="+rival.id+"$"));
+  await expect(page.locator("#battle-prompt")).toHaveCount(0);
+  await expect(page.getByRole("link",{name:"Challenge agent"})).toHaveAttribute("href","#arena&against=heron");
   await page.goto("/#rankings&mode=global");
   await expect(page.locator("#standings")).toContainText("Pelican");
   await expect(page.locator("#standings")).not.toContainText("heron");
