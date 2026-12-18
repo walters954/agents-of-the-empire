@@ -34,6 +34,24 @@ export interface Capabilities {
   local: boolean;
 }
 
+// Keep cancellation and time limits on browsers that have AbortController
+// but don't yet provide both static AbortSignal helpers.
+export function deadline(ms: number, parent?: AbortSignal): AbortSignal {
+  if (parent?.aborted) return parent;
+  if (typeof AbortSignal.timeout === "function" && (!parent || typeof AbortSignal.any === "function")) {
+    const timeout = AbortSignal.timeout(ms);
+    return parent ? AbortSignal.any([parent,timeout]) : timeout;
+  }
+  const controller = new AbortController();
+  const cancel = () => { clearTimeout(timer); controller.abort(parent?.reason); };
+  const timer = setTimeout(() => {
+    parent?.removeEventListener("abort",cancel);
+    controller.abort(new DOMException("Request timed out","TimeoutError"));
+  },ms);
+  parent?.addEventListener("abort",cancel,{once:true});
+  return controller.signal;
+}
+
 /** Use the same protocol for the local CLI and the browser. The link contains
  * the invite code only. The seat token always travels in a request header. */
 export async function post<T>(body: object, token?: string, url = "/api/arena", signal?: AbortSignal): Promise<T> {
@@ -41,7 +59,7 @@ export async function post<T>(body: object, token?: string, url = "/api/arena", 
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
     cache: "no-store", redirect: "error", body: JSON.stringify(body),
-    signal: signal ?? AbortSignal.timeout(40_000),
+    signal: signal ?? deadline(40_000),
   });
   if (res.status === 204) return null as T;
   const data = await res.json().catch(() => null);

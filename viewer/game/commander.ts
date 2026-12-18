@@ -13,6 +13,9 @@ const PROVIDERS = {
   anthropic: { label: "Anthropic", hint: "claude-haiku-4-5" },
 };
 type Provider = keyof typeof PROVIDERS;
+const gatewaySuggestions = [
+  "openai/gpt-4.1-mini", "google/gemini-2.5-flash-lite", "google/gemini-3.1-flash-lite", "anthropic/claude-haiku-4.5",
+];
 
 const strategies = {
   balanced: "Build a steady economy, protect workers and march on the HQ together.",
@@ -132,7 +135,9 @@ export async function editDriver(initial: Driver, apply: (d: Driver) => void, op
       const hint = PROVIDERS[draft.provider].hint;
       const gateway = draft.provider === "gateway";
       el.innerHTML = `<label class="field">Model ID
-        <input id="model" required maxlength="120" autocapitalize="off" spellcheck="false" value="${esc(draft.model || hint)}" placeholder="${esc(hint)}"></label>
+        <input id="model" required maxlength="120" autocapitalize="off" spellcheck="false" value="${esc(draft.model || hint)}" placeholder="${esc(hint)}"
+          ${gateway ? 'list="gateway-models"' : ""}></label>
+        ${gateway ? `<datalist id="gateway-models">${gatewaySuggestions.map(m => `<option value="${m}"></option>`).join("")}</datalist>` : ""}
         ${gateway ? '<a class="catalog" target="_blank" rel="noopener" href="https://vercel.com/ai-gateway/models">Browse Gateway model IDs ↗</a>' : ""}
         <label class="field">API key<input id="key" maxlength="1024" type="password" autocomplete="off"
           spellcheck="false" placeholder="${saved ? "Key in memory · leave blank to keep" : "Paste your key"}" ${saved ? "" : "required"}></label>

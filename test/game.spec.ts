@@ -128,14 +128,42 @@ test("review and rewind a turn, including only part of an auto-fill, with keys o
   await expect(page.locator(".ore-count b")).toHaveText("10");
 });
 
+test("score preview values units, ore and the HQ, and never shows hidden resources", async ({page})=>{
+  await page.setViewportSize({width:375,height:667});
+  await page.goto("/#pass");
+  await click(page,"#begin");
+  await expect(page.locator(".army-score b")).toHaveText("80");
+  await click(page,"#gather");
+  await click(page,"#gather");
+  await expect(page.locator(".army-score b")).toHaveText("84");
+  await click(page,"#train");
+  await expect(page.locator(".army-score b")).toHaveText("84");
+  await page.keyboard.press("s");
+  await expect(page.locator(".score-parts dd")).toHaveText(["60","15","0","9"]);
+  await expect(page.locator("#modal")).toContainText("Includes planned orders");
+  await expect(page.locator("#modal")).not.toContainText("Ember Legion");
+  await assertFits(page);
+  await click(page,"#close-score");
+  await click(page,"#undo");
+  await click(page,"#resources");
+  await expect(page.locator(".score-parts dd")).toHaveText(["60","10","0","14"]);
+  await page.keyboard.press("Escape");
+  await click(page,"#end");
+  await click(page,"#reveal");
+  await expect(page.locator(".army-score b")).toHaveText("80");
+  await click(page,"#resources");
+  await expect(page.locator("#modal")).not.toContainText("Azure Guard");
+});
+
 test("an invitation link pastes into the code field without bringing along any other data",async ({page})=>{
   await page.goto("/#join");
-  await page.locator("#code").evaluate(input=>{
-    const data = new DataTransfer();
-    data.setData("text/plain", location.origin + "/#room=ABCDEFGH&ignored=example");
-    input.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
-  });
+  await page.locator("#code").focus();
+  await page.keyboard.insertText(new URL(page.url()).origin + "/#room=ABCDEFGH&ignored=example");
   await expect(page.locator("#code")).toHaveValue("ABCD-EFGH");
+  const other = "https://other.example/#room=ABCDEFGH";
+  await page.locator("#code").fill(other);
+  await click(page,"#begin");
+  await expect(page.locator("#lobby-error")).toContainText("eight characters");
 });
 
 test("pass and play conceals the first army and handles alternating initiative", async ({page})=>{
@@ -380,6 +408,7 @@ test("API keys stay out of storage and replay data, and a rejected model call ca
   await page.goto("/#solo");
   await click(page,'#control-A [data-option="AI model"]');
   await expect(page.locator('#provider option[value="shared"]')).toBeDisabled();
+  await expect(page.locator('#gateway-models option[value="google/gemini-2.5-flash-lite"]')).toHaveCount(1);
   await page.locator("#provider").selectOption("openai");
   await page.locator("#key").fill(key);
   await page.locator("#mission").fill(mission);
@@ -387,6 +416,7 @@ test("API keys stay out of storage and replay data, and a rejected model call ca
   await expect(page.locator("#key")).toHaveCount(0);
   await expect(page.locator("#modal")).not.toBeVisible();
   await click(page,"#begin");
+  await expect(page.locator(".cost-note")).toContainText("25 paid requests");
   await page.locator("#custom-order").fill("Defend");
   await click(page,"#run");
   await expect(page.locator("#command")).toContainText("Provider unavailable");
@@ -413,7 +443,7 @@ test("shared access enables without prompting for a key and sends no model overr
     if (route.request().method()==="GET")
       return route.fulfill({json:{rooms:true,local:false,sharedModel:model}});
     sent.push(route.request().postDataJSON());
-    return route.fulfill({json:{actions:[{type:"gather",unit_id:"Aw2"}],plan:"",thoughts:""}});
+    return route.fulfill({json:{actions:[{type:"gather",unit_id:"Aw2"}],plan:"",thoughts:"",sharedRemaining:9}});
   });
   await page.goto("/#solo");
   await click(page,'#control-A [data-option="AI model"]');
@@ -423,6 +453,7 @@ test("shared access enables without prompting for a key and sends no model overr
   await click(page,"#begin");
   await click(page,"#run");
   await expect(page.locator("#round")).toContainText("Round 2");
+  await expect(page.locator(".cost-note")).toContainText("9 shared requests left");
   expect(sent).toHaveLength(1);
   expect(sent[0].provider).toBe("shared");
   expect(sent[0]).not.toHaveProperty("model");

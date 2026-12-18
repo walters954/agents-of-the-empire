@@ -11,15 +11,67 @@ type Start = (s: Session) => void;
 export const go = (name: string) => location.hash = name;
 export const portrait = (p: PlayerId) => `<span class="portrait ${p}" aria-hidden="true"></span>`;
 
+const cliChoices = {
+  cpu: ["Hard CPU", "--cpu hard", "A free computer player. No account or API key needed."],
+  agent: ["Fortress agent", "--card commanders/examples/fortress/fortress.json", "Runs the included local example. Replace the card path to play with your own agent."],
+  codex: ["Codex CLI", "--backend codex-cli", "Runs your signed-in Codex CLI. Each turn uses your own plan."],
+  claude: ["Claude Code", "--backend claude-cli", "Runs your signed-in Claude Code CLI. Each turn uses your own plan."],
+  compatible: ["My model server", "--backend compatible", "Set COMMANDER_MODEL and, if needed, COMMANDER_BASE_URL and COMMANDER_API_KEY in your terminal. The default server is Ollama on localhost."],
+  gateway: ["Your AI Gateway key", "--backend gateway --model anthropic/claude-haiku-4.5", "Set AI_GATEWAY_API_KEY in your terminal. Requests use your Gateway credits."],
+  shared: ["Shared AI", "--backend shared", "Uses the host’s shared model allowance."],
+} as const;
+
 export function cliInvite(code: string) {
   if (!CODE.test(code) || !/^https?:\/\/[\w.\-:\[\]]+$/.test(location.origin)) return "";
-  const command = `npm run room -- --url ${location.origin} --join ${code} --cpu hard`;
-  return `<details class="cli-invite">
+  return `<details class="cli-invite" data-code="${code}">
     <summary>Join with a CLI commander</summary>
-    <p class="fine">From the <a href="https://github.com/walters954/prompt-commanders#play-from-the-terminal" target="_blank" rel="noopener">game source</a>, run this command to take the open seat.</p>
-    <code>${esc(command)}</code>
-    <p class="fine">Replace <b>--cpu hard</b> with <b>--backend codex-cli</b>, <b>--backend claude-cli</b> or <b>--backend compatible --model NAME</b> to use your own model and plan.</p>
+    <p class="fine">Run this from the <a href="https://github.com/walters954/prompt-commanders#play-from-the-terminal" target="_blank" rel="noopener">game source</a> to take the open seat.</p>
+    <div class="cli-select">
+      <select aria-label="CLI commander">${Object.entries(cliChoices).map(([key,[name]]) =>
+        `<option value="${key}" ${key === "shared" ? "disabled" : ""}>${esc(name)}</option>`).join("")}</select>
+      <button class="btn small" type="button" id="copy-command">${icon("copy",15)} Copy</button>
+    </div>
+    <code></code>
+    <p class="fine" id="cli-hint"></p>
+    <label class="cli-fallback" hidden><input type="checkbox">Use a free CPU if the model fails</label>
   </details>`;
+}
+
+export function bindCliInvite() {
+  const details = $(".cli-invite");
+  if (!details) return;
+  const select = $<HTMLSelectElement>("select",details);
+  const code = $("code",details);
+  const backup = $<HTMLInputElement>("input",details);
+  const render = () => {
+    const choice = select.value as keyof typeof cliChoices;
+    const [,args,hint] = cliChoices[choice];
+    const canFallBack = choice !== "cpu" && choice !== "agent";
+    $(".cli-fallback",details).hidden = !canFallBack;
+    const fallback = canFallBack && backup.checked ? " --fallback medium" : "";
+    code.textContent = `npm run room -- --url ${location.origin} --join ${details.dataset.code} ${args}${fallback}`;
+    $("#cli-hint",details).textContent = hint;
+  };
+  ready.then(() => {
+    const shared = $<HTMLOptionElement>('option[value="shared"]',details);
+    shared.disabled = !caps.sharedModel;
+    if (!caps.sharedModel) shared.textContent = "Shared AI · Coming soon";
+  });
+  select.onchange = backup.onchange = render;
+  render();
+  $("#copy-command",details).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent!);
+      toast("Command copied",1900);
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      toast("Select and copy the command.");
+    }
+  };
 }
 
 function shell(title: string, parent: string, body: string, skin = "") {
@@ -88,7 +140,7 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
     </div>`;
   };
   shell(title[mode], mode === "solo" ? "" : "multi", `<form id="lobby-form">
-    ${isJoin ? `<label class="field">Room code<input id="code" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" value="${code ? esc(prettyCode(code)) : ""}" required></label>` : ""}
+    ${isJoin ? `<label class="field">Room code or invite link<input id="code" maxlength="2048" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH" value="${code ? esc(prettyCode(code)) : ""}" required></label>` : ""}
     <div class="generals ${isLocal ? "pair" : ""}">${isLocal ? general("A") + `<span class="vs-label">VS</span>` + general("B") : general(me)}</div>
     ${!isJoin ? `<div class="map-options">
       <div class="map-card">
@@ -132,15 +184,17 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
   controls(me);
   if (isLocal) controls("B");
   if (isJoin) {
+    bindCliInvite();
     const field = $<HTMLInputElement>("#code");
-    field.onpaste = e => {
-      const pasted = e.clipboardData?.getData("text/plain").trim();
-      if (!pasted) return;
+    // Handle the final text, including mobile paste and autofill where
+    // clipboardData may be empty. Keep only codes from this game host.
+    field.oninput = () => {
+      const pasted = field.value.trim();
+      if (pasted.length <= 10) return;
       try {
         const link = new URL(pasted);
         const value = normalizeCode(new URLSearchParams(link.hash.slice(1)).get("room") || "");
         if (link.origin === location.origin && CODE.test(value)) {
-          e.preventDefault();
           field.value = prettyCode(value);
         }
       } catch { /* Ordinary room code. Let the browser paste it. */ }

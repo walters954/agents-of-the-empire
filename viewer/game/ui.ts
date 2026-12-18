@@ -1,6 +1,6 @@
 import { icon, type Icon } from "./icons.ts";
 import { setSound, sfx, soundOn } from "../sound.js";
-import type { Capabilities } from "../../src/arena/protocol.ts";
+import { deadline, type Capabilities } from "../../src/arena/protocol.ts";
 
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) => root.querySelector<T>(selector)!;
 export const esc = (input: unknown) => String(input).replace(/[&<>"']/g, c => ({
@@ -9,7 +9,7 @@ export const esc = (input: unknown) => String(input).replace(/[&<>"']/g, c => ({
 export const stage = $("#stage");
 export const modal = $<HTMLDialogElement>("#modal");
 export const caps: Capabilities = { rooms: false, sharedModel: null, local: false };
-export const ready = fetch("/api/arena", { cache: "no-store", signal: AbortSignal.timeout(7000) }).then(async res => {
+export const ready = fetch("/api/arena", { cache: "no-store", signal: deadline(7000) }).then(async res => {
   if (res.ok) Object.assign(caps, await res.json());
 }).catch(() => { /* the free modes run entirely in this tab */ });
 
@@ -168,7 +168,7 @@ export function guide(page = 0) {
       `<section>${icon(pic, 30)}<div><h3>${title}</h3><p>${body}</p></div></section>`).join("")}</div>
       ${page === 0 ? `<details class="key-guide"><summary>Keyboard controls</summary>
         <dl>${[["Arrows", "Navigate the board"],["Enter","Select a piece or tile"],["N","Next ready unit"],["G","Gather ore"],
-            ["B","Build barracks"],["T","Train a unit"],["P","Review planned orders"],["U","Undo"],["E","End turn"],["Esc","Cancel or open the menu"]]
+            ["B","Build barracks"],["T","Train a unit"],["P","Review planned orders"],["S","Score and resources"],["U","Undo"],["E","End turn"],["Esc","Cancel or open the menu"]]
           .map(([key,action])=>`<dt><kbd>${key}</kbd></dt><dd>${action}</dd>`).join("")}</dl>
       </details>` : ""}
       <button id="guide-next" class="btn gold full">${page === 2 ? "Got it" : `Next ${icon("right",14)}`}</button>`, "guide");

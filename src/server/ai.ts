@@ -44,7 +44,8 @@ async function reserve(store: Store, ip: string, config: Shared) {
       throw new ApiError(429, "Shared turns are used up for today. Switch to the built-in commander or use your own key.");
     data.total++;
     data.used[id] = (data.used[id] || 0) + 1;
-    if (await store.save(path, data, row?.etag)) return;
+    if (await store.save(path, data, row?.etag))
+      return Math.min(config.daily - data.total, config.perIp - data.used[id]);
   }
   throw new ApiError(429, "The shared model is busy. Try again in a moment.");
 }
@@ -114,7 +115,7 @@ export async function modelTurn(d: Record<string, unknown>, auth: string | null,
     response_format: { type: "json_schema", json_schema: { name: "battle_turn", strict: true, schema: TURN_SCHEMA } },
   };
 
-  if (sponsored) await reserve(store!, ip, shared!);
+  const sharedRemaining = sponsored ? await reserve(store!, ip, shared!) : undefined;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (anthropic) { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
   else headers.authorization = `Bearer ${key}`;
@@ -140,5 +141,5 @@ export async function modelTurn(d: Record<string, unknown>, auth: string | null,
   }
   if (!actions.length && answer.actions.length) throw new ApiError(502, "The model proposed no legal moves. Try again or take control.");
   const clean = (s: unknown) => typeof s === "string" ? short(s.replaceAll(key, "[hidden]"), 300) : "";
-  return { actions, plan: clean(answer.plan), thoughts: clean(answer.thoughts), rejected: answer.actions.length - actions.length };
+  return { actions, plan: clean(answer.plan), thoughts: clean(answer.thoughts), rejected: answer.actions.length - actions.length, sharedRemaining };
 }

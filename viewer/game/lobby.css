@@ -152,3 +152,9 @@
   .commander-dialog .fine { font-size: 12px; }
   #modal.commander-dialog .btn[type=submit] { min-height: 42px; }
 }
+
+.cli-select { display: flex; gap: 10px; margin: 0 0 12px; }
+.cli-select select { min-width: 0; }
+.cli-fallback { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.cli-fallback input[type=checkbox] { width: 19px; height: 19px; }
+.cli-invite .fine { overflow-wrap: anywhere; }

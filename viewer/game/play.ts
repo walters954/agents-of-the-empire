@@ -1,7 +1,7 @@
 import { RULES, type PlayerId } from "../../src/rules.ts";
 import { applyAction, type Action, type GameState } from "../../src/sim.ts";
 import { activeSide, advance, begin, position, resign, type Archive, type Position, type Turn } from "../../src/arena/match.ts";
-import { ApiError, post, prettyCode, type RoomView } from "../../src/arena/protocol.ts";
+import { ApiError, deadline, post, prettyCode, type RoomView } from "../../src/arena/protocol.ts";
 import type { Proposal } from "../../src/arena/commander.ts";
 import { sfx } from "../sound.js";
 import { $, confirmAction, dialog, esc, guide, modal, prefs, toast } from "./ui.ts";
@@ -36,6 +36,7 @@ class Match {
   private archive?: Archive;
   private saved = false;
   private busy = false;
+  private shared?: { day: string; remaining: number };
   private auto = false;
   private stopped = false;
   private wideView = true;
@@ -192,7 +193,7 @@ class Match {
       this.mine ? this.s.mode === "pass" ? `Player ${me === "A" ? 1 : 2}’s turn` : "Your turn" : "Enemy turn";
     document.title = `${headline} · Round ${game.turn} · Agents of the Empire`;
     panel.teams(this.s, game, me, this.actor,end,this.watching);
-    panel.status(this.s,game,me,headline,this.busy || !this.mine);
+    panel.status(this.s,game,me,headline,this.busy || !this.mine,this.actions.length > 0);
     panel.battleLog(game.events,this.reports[me]);
     this.legal = this.manual && !game.winner ? targets(game,me,this.unit,this.building) : new Map();
     this.board.show({ game, side:me, selected:this.selected, canAct:!!this.manual && !game.winner, targets:this.legal, reveal:end || this.watching },animate);
@@ -246,7 +247,7 @@ class Match {
       panel.selection(game,me,this.unit,this.legal,this.building,this.hint);
       this.bindActions();
     } else {
-      el.innerHTML = bar + panel.automated(driver,game.players[me].cp,this.auto,this.orders[me],this.reports[me],this.watching);
+      el.innerHTML = bar + panel.automated(driver,game.players[me].cp,this.auto,this.orders[me],this.reports[me],this.watching,this.modelUsage());
       this.bindOrders();
     }
     $("#switch").onclick = () => this.edit(me);
@@ -258,6 +259,26 @@ class Match {
       if (next && !next.matches(":disabled")) next.focus({ preventScroll:true });
       else if (this.manual) this.board.focusSelected();
     }
+  }
+
+  private modelUsage() {
+    let personal = 0, shared = 0;
+    for (let i=this.pos.index; i<this.s.options.rounds*2; i++) {
+      const p = activeSide(i);
+      if (this.s.mode !== "solo" && p !== this.me) continue;
+      const d = this.s.drivers[p];
+      if (d.mode !== "AI model") continue;
+      if (d.provider === "shared") shared++;
+      else personal++;
+    }
+    const parts: string[] = [];
+    if (personal) parts.push(`Auto-play can use up to ${personal} paid request${personal === 1 ? "" : "s"}.`);
+    if (shared) {
+      const n = this.shared?.day === new Date().toISOString().slice(0,10) ? this.shared.remaining : undefined;
+      parts.push(n === undefined ? "One shared request per AI turn." : n === 0 ? "No shared requests left today." :
+        `Up to ${n} shared request${n === 1 ? "" : "s"} left today.`);
+    }
+    return parts.join(" ");
   }
 
   private bindActions() {
@@ -454,7 +475,7 @@ class Match {
     let proposed: Proposal;
     try {
       proposed = await suggest(driver,input,this.cpu[p],this.s.battle ?? null,this.s.token,order,this.notes[p],
-        model ? AbortSignal.any([model.signal,AbortSignal.timeout(44_000)]) : this.lifetime.signal);
+        model ? deadline(44_000,model.signal) : this.lifetime.signal);
     } catch (error) {
       if (generation !== this.revision || this.stopped) return;
       this.busy = this.auto = false;
@@ -467,6 +488,9 @@ class Match {
     if (generation !== this.revision || this.stopped) return;
     this.model = undefined;
     this.busy = false;
+    if (typeof proposed.sharedRemaining === "number") {
+      this.shared = { day:new Date().toISOString().slice(0,10), remaining:proposed.sharedRemaining };
+    }
     this.notes[p] = proposed.plan;
     this.reports[p] = proposed.thoughts + (proposed.rejected ? ` · ${proposed.rejected} blocked` : "");
     await this.submit({ actions:proposed.actions, ordered:!!order });
@@ -508,7 +532,7 @@ class Match {
   private send(op: string, turn?: Turn) {
     const { code,version } = this.s.room!;
     return post<RoomView>({op,code,version,turn,control:this.s.drivers[this.me].mode}, this.s.token,undefined,
-      AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(19_000)]));
+      deadline(19_000,this.lifetime.signal));
   }
 
   private schedulePoll(after?: number) {
@@ -526,7 +550,7 @@ class Match {
     const status = $("#connection") || $("#room-connection");
     try {
       const updated = await updateRoom(r.code, this.s.token!,r.version,
-        AbortSignal.any([this.lifetime.signal,AbortSignal.timeout(14_000)]));
+        deadline(14_000,this.lifetime.signal));
       if (this.stopped || this.s.room !== r) return;
       this.missed = 0;
       if (status) status.hidden = true;
@@ -677,6 +701,8 @@ class Match {
     if (e.key === "Escape") {
       if (this.building) { this.building = false; this.render(); }
       else this.menu();
+    } else if (e.key.toLowerCase() === "s") {
+      $("#resources").click();
     } else if (this.manual) {
       switch (e.key.toLowerCase()) {
         case "u": this.undo(); break;

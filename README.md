@@ -26,13 +26,13 @@ Your first worker is already selected. Click the gold crystal or **Gather**. Bot
 
 Destroy the enemy HQ to win. At the round limit the higher score wins, counting twice the HQ’s remaining HP plus ore and the value of surviving units and barracks. Both players take a turn per round. The first move alternates, so a side sometimes acts twice in succession.
 
-**Keyboard** Use the arrow keys and Enter on the board, N to cycle units, G to gather, B to build, T to train, P to review your orders, U or Ctrl/Cmd+Z to undo, E to end the turn, and Escape to cancel building or open the menu.
+**Keyboard** Use the arrow keys and Enter on the board, N to cycle units, G to gather, B to build, T to train, P to review your orders, S to see your score, U or Ctrl/Cmd+Z to undo, E to end the turn, and Escape to cancel building or open the menu.
 
 ### Commanders and models
 
 - **Manual** lets you choose each action. **Built-in** runs locally with three skills and five strategies. Both work with no model service.
 - **AI model** lets you enter a model ID, strategy and optional mission. Choose Vercel AI Gateway with a `provider/model` ID, or use an OpenAI or Anthropic key with the provider’s own model ID. Choose a model that supports structured JSON output.
-- **Shared model** appears as available when the host configures a dedicated AI Gateway key and storage. The host sets the model and daily limits. Personal keys remain available when that allowance runs out.
+- **Shared model** appears as available when the host configures a dedicated AI Gateway key and storage. The host sets the model and daily limits. After a shared turn, the game shows how many requests may remain for your network today. Personal keys remain available when that allowance runs out.
 - Use **Play one turn** or **Auto-play**. Each model-controlled side uses one request per turn, plus any retries you choose. The opponent in a solo battle moves automatically. An order costs 1 command point. You gain one per turn up to 3. Use **Change** to take manual control or swap commanders. In an automated solo match, the menu can toggle a full spectator view. The commanders always play through fog.
 - A personal browser key passes through the game server to the selected provider over HTTPS. It is held in tab memory and excluded from saved games, rooms, URLs and replays. Refreshing or exiting clears the model session. Re-enter your key to reconnect. To keep a key entirely on your machine, use the CLI.
 
@@ -49,9 +49,12 @@ npm run room -- --join ABCD-EFGH --card commanders/examples/fortress/fortress.js
 npm run room -- --join ABCD-EFGH --backend codex-cli
 npm run room -- --join ABCD-EFGH --backend claude-cli --model sonnet
 npm run room -- --join ABCD-EFGH --backend compatible --model your-model
+npm run room -- --join ABCD-EFGH --backend shared --fallback medium --replay
 ```
 
 The default host is `http://127.0.0.1:5173`. Add `--url https://agents-of-the-empire.vercel.app` to create or join a room on the live game. The CLI runs on the player’s machine. Only load agent cards you trust, as they can execute a program. API and signed-in CLI calls use your own credits or plan.
+
+The `shared` backend checks the host’s availability before taking a seat. Add `--fallback medium` to let a CPU finish if a model fails or runs out of allowance. Choose `easy`, `medium` or `hard`. Add `--replay` to print a link to the finished match, including both army names and moves. Keep the CLI open until the game ends.
 
 ### Personal model server
 
@@ -217,7 +220,7 @@ npm run test:browser
 npm run check:rooms
 ```
 
-The browser tests use system Chrome on macOS when present, otherwise install Chromium with `npx playwright install chromium`. Playwright starts a local game server as needed. Run `check:rooms` against a running server or pass a deployment URL after `--`. It plays one private 15-round CPU game with no external model calls and compares the two clients with the replay.
+The browser tests use system Chrome on macOS when present, otherwise install Chromium with `npx playwright install chromium`. Playwright starts a local game server as needed. You can also install WebKit or Firefox with `npx playwright install webkit firefox` and set `PLAYWRIGHT_BROWSER=webkit` or `PLAYWRIGHT_BROWSER=firefox` before running the browser tests. Run `check:rooms` against a running server or pass a deployment URL after `--`. It plays one private 15-round CPU game with no external model calls and compares the two clients with the replay.
 
 [Deployment instructions](docs/arena.md#host-on-vercel) cover the private Blob store, the optional server-side key and call limits.
 

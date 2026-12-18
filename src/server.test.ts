@@ -71,6 +71,7 @@ test("personal keys go only to the selected fixed provider and never enter a pro
     assert.equal(res.status,200,response);
     assert.ok(!response.includes(personal));
     const data = JSON.parse(response);
+    assert.equal(data.sharedRemaining,undefined);
     assert.deepEqual(data.actions,[{type:"gather",unit_id:"Aw2"}]);
     assert.equal(data.rejected,2);
     const call = calls.at(-1)!;
@@ -100,11 +101,16 @@ test("sponsored moves ignore supplied keys and models and enforce per-address an
   const store = new LocalStore();
   const api = createApi(store,false,env,request);
   const secondInstance = createApi(store,false,env,request);
-  assert.equal((await send(api,sponsored,"one")).status,200);
-  assert.equal((await send(secondInstance,sponsored,"one")).status,200);
+  const first = await send(api,sponsored,"one");
+  const second = await send(secondInstance,sponsored,"one");
+  assert.equal(first.status,200);
+  assert.equal(second.status,200);
+  assert.equal((await first.json()).sharedRemaining,1);
+  assert.equal((await second.json()).sharedRemaining,0);
   assert.equal((await send(api,sponsored,"one")).status,429);
   const statuses = await Promise.all([send(api,sponsored,"two"),send(secondInstance,sponsored,"three")]);
   assert.deepEqual(statuses.map(r=>r.status).sort(),[200,429]);
+  assert.equal((await statuses.find(r=>r.status===200)!.json()).sharedRemaining,0);
   assert.equal(calls.length,3);
   for (const c of calls) {
     assert.equal(c.url,"https://ai-gateway.vercel.sh/v1/chat/completions");

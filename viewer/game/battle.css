@@ -399,3 +399,36 @@
 @media (max-width:1000px), (max-height:690px) {
   .spectator { display: none; }
 }
+
+.stockpile { gap: clamp(9px,1vw,15px); justify-content: space-between; min-height: 26px; border-radius: 4px; }
+.stockpile:focus-visible, .stockpile:hover { background: #8ba8e921; }
+.stockpile .army-score, .stockpile .army-score b { color: #ffde8a; }
+.stockpile .army-score { gap: 6px; }
+.score-banner { display: flex; align-items: center; gap: 12px; }
+.score-banner .portrait { height: 54px; width: 54px; }
+.score-banner h3 { color: var(--team); overflow-wrap: anywhere; }
+.score-banner strong { font: 400 39px/1 var(--face); display: flex; align-items: center; gap: 8px; color: var(--gold); margin-left: auto; }
+.score-parts { display: grid; grid-template-columns: 1fr auto; color: #c6cfea; gap: 6px; padding: 13px 15px; background: #0c1530; border: 1px solid var(--line); border-radius: 6px; }
+.score-parts dd { margin: 0; text-align: right; font-weight: 700; color: #fff3d7; }
+.score-details > .fine { margin: 12px 0; display: flex; gap: 10px; align-items: flex-start; }
+.score-details > .fine .icon { color: #bca4ff; margin-top: 2px; }
+#close-score { margin-top: 6px; }
+@media (max-width: 1099px), (max-height: 690px) {
+  .stockpile { gap: 10px; }
+  .stockpile > span { gap: 3px; }
+  .stockpile > span > span { display: none; }
+}
+@media (max-width: 420px) {
+  .score-banner { gap: 9px; }
+  .score-banner .portrait { width: 42px; height: 42px; }
+  .score-banner strong { font-size: 30px; gap: 4px; }
+  .score-banner h3 { font-size: 23px; }
+  .score-banner strong .icon { width: 19px; }
+  .score-banner .fine { font-size: 11px; }
+  .stockpile { gap: 8px; }
+}
+@media (max-width: 345px) {
+  .stockpile { gap: 5px; }
+  .stockpile .icon { width: 14px; }
+  .stockpile .army-score { gap: 3px; }
+}

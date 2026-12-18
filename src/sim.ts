@@ -287,11 +287,17 @@ export function applyAction(s: GameState, p: PlayerId, a: Action): string {
   }
 }
 
-export function score(s: GameState, p: PlayerId): number {
+export function scoreBreakdown(s: GameState, p: PlayerId) {
   const hq = s.buildings.find((b) => b.owner === p && b.kind === "hq");
   const units = s.units.filter((u) => u.owner === p).reduce((n, u) => n + RULES.units[u.kind].cost, 0);
-  const bks = s.buildings.filter((b) => b.owner === p && b.kind === "barracks").length * RULES.buildings.barracks.cost;
-  return (hq?.hp ?? 0) * 2 + units + bks + s.players[p].ore;
+  const barracks = s.buildings.filter((b) => b.owner === p && b.kind === "barracks").length * RULES.buildings.barracks.cost;
+  const keep = (hq?.hp ?? 0) * 2;
+  const ore = s.players[p].ore;
+  return { keep, units, barracks, ore, total: keep + units + barracks + ore };
+}
+
+export function score(s: GameState, p: PlayerId): number {
+  return scoreBreakdown(s,p).total;
 }
 
 /** Call after the last round. */

@@ -1,10 +1,10 @@
 import { type PlayerId, RULES } from "../../src/rules.ts";
-import { type GameEvent, type GameState, type Action, other } from "../../src/sim.ts";
+import { type GameEvent, type GameState, type Action, other, scoreBreakdown } from "../../src/sim.ts";
 import { FIELDS } from "../../src/arena/match.ts";
 import { prettyCode } from "../../src/arena/protocol.ts";
 import { $, esc, iconBtn, soundButton, dialog, modal, toast } from "./ui.ts";
 import { icon } from "./icons.ts";
-import { cliInvite, portrait } from "./lobby.ts";
+import { bindCliInvite, cliInvite, portrait } from "./lobby.ts";
 import { description, type Driver } from "./commander.ts";
 import { actionTitle, canGather, cellName, label, maxHp, pieces, readyUnits, type Piece } from "./tiles.ts";
 import type { Session } from "./session.ts";
@@ -42,7 +42,8 @@ export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId
     const workers = units.filter(u => u.kind === "worker").length;
     const enemy = me !== p && !finished && !watching;
     const role = s.mode === "pass" ? "Player " + (p === "A" ? 1 : 2) : me === p ? "You" : s.room ? "Opponent" :
-      s.needsOpponent ? "AI · Paused" : s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` : "AI model";
+      s.needsOpponent ? "AI · Paused" : s.drivers.B.mode === "Built-in" ? `CPU · ${s.drivers.B.level}` :
+      s.drivers.B.provider === "shared" ? "AI · Shared" : "AI · Your key";
     return `<div class="inset team ${p} ${p===actor && !finished ? "turn" : ""}">
       <div class="team-inner">${portrait(p)}<div class="team-name"><span>${esc(role)}</span>
         <h3 title="${esc(s.names[p])}">${esc(s.names[p])}</h3>
@@ -53,15 +54,36 @@ export function teams(s: Session, game: GameState, me: PlayerId, actor: PlayerId
   }).join("");
 }
 
-export function status(s: Session, state: GameState, me: PlayerId, headline: string, waiting: boolean) {
+export function status(s: Session, state: GameState, me: PlayerId, headline: string, waiting: boolean, draft: boolean) {
   const { ore, cp } = state.players[me];
+  const points = scoreBreakdown(state,me);
   $("#round").textContent = `Round ${state.turn} / ${s.options.rounds}`;
   $("#dispatch").innerHTML = `<div class="turn-mark ${me} ${waiting ? "waiting" : ""}" role="status">
       <i></i><h3>${esc(headline)}</h3></div>
-    <div class="stockpile">
+    <button id="resources" class="stockpile" title="Score and resources (S)"
+        aria-label="${ore} ore, ${cp} command points, ${points.total} points. See your score breakdown">
       <span title="Ore for building and training" class="ore-count">${icon("ore",21)} <b>${ore}</b> <span>ore</span></span>
-      <span title="Command points for issuing orders">${icon("bolt",17)} <b>${cp}/3</b> <span>CP</span></span>
-    </div>`;
+      <span title="Command points for issuing orders">${icon("bolt",17)} <b>${cp}/${RULES.cpMax}</b> <span>CP</span></span>
+      <span class="army-score" title="Score breakdown (S)">${icon("crown",19)} <b>${points.total}</b></span>
+    </button>`;
+  const show = () => {
+    dialog("Army score", `<div class="score-banner ${me}">${portrait(me)}
+      <div><h3>${esc(s.names[me])}</h3><p class="fine">${draft ? "Includes planned orders" : "Current score"}</p></div>
+      <strong>${icon("crown",25)} ${points.total}</strong></div>
+      <dl class="score-parts">
+        <dt>HQ · ${points.keep/2} HP × 2</dt><dd>${points.keep}</dd>
+        <dt>Surviving units</dt><dd>${points.units}</dd>
+        <dt>Barracks</dt><dd>${points.barracks}</dd>
+        <dt>Unspent ore</dt><dd>${ore}</dd>
+      </dl>
+      <p>Destroy the other HQ to win immediately. Otherwise, the higher score wins after round ${s.options.rounds}.</p>
+      <p class="fine">${icon("ore",17)} Units and barracks are worth their ore cost while they survive.</p>
+      <p class="fine">${icon("bolt",15)} Spend command points on orders for a CPU or model. Gain 1 per turn, up to ${RULES.cpMax}.</p>
+      <button class="btn gold full" id="close-score">Return to battle</button>`,"score-details");
+    $("#close-score").onclick = () => modal.close();
+  };
+  $("#resources").onclick = show;
+  if (modal.open && modal.classList.contains("score-details")) show();
 }
 
 export function unitLabel(id: string): string {
@@ -123,6 +145,7 @@ export function selection(s: GameState, me: PlayerId, selected: Piece | undefine
       const cost = RULES.units[kind].cost;
       controls = ability("train", `Train ${kind}`, cost, ore < cost);
       hint = ore < cost ? `Gather ${cost-ore} more ore to train a ${kind}.` : `Your new ${kind} can act next turn.`;
+      if (s.turn === 1 && kind === "worker" && ore >= cost) hint = "Train a worker or save 15 ore for a barracks.";
     } else if (u.kind === "worker") {
       const node = canGather(s,u);
       controls = building ? `<button class="ability" id="cancel-build">Cancel building ${icon("close", 12)}</button>` :
@@ -130,6 +153,10 @@ export function selection(s: GameState, me: PlayerId, selected: Piece | undefine
         ability("build","Build barracks",RULES.buildings.barracks.cost, ore < RULES.buildings.barracks.cost);
       hint = building ? "Select a gold tile next to your worker." : node ?
         "Gather ore or move to a dotted tile." : "Move beside ore to gather next turn.";
+      if (s.turn === 1 && !building && node)
+        hint = remaining === 2 ? "Start by gathering with both workers." : "Gather here, then select your HQ to train.";
+      else if (!building && ore >= RULES.buildings.barracks.cost && !s.buildings.some(b => b.owner === me && b.kind === "barracks"))
+        hint = "You can build a barracks to train soldiers.";
     } else hint = "Move up to two tiles or attack a neighboring enemy.";
     if ([...legal.values()].some(a => a.type === "attack")) hint = "Select a red target to attack. This uses your unit’s action.";
   } else if (!hint) hint = remaining > 0 ? "Choose a marked unit or building." : "Your units have acted. Review your moves or end your turn.";
@@ -191,7 +218,7 @@ export function driveBar(d: Driver, enabled: boolean) {
   </button>`;
 }
 
-export function automated(d: Driver, cp: number, auto: boolean, order: string, notice: string, watching: boolean) {
+export function automated(d: Driver, cp: number, auto: boolean, order: string, notice: string, watching: boolean, usage: string) {
   const model = d.mode === "AI model";
   return `<div class="commander-orders">
     <h3>Commander orders</h3>
@@ -199,7 +226,7 @@ export function automated(d: Driver, cp: number, auto: boolean, order: string, n
       `<button class="chip" data-order="${v}" aria-pressed="${v === order}" ${cp ? "" : "disabled"}>${name}</button>`).join("")}
     </div>${model ? `<input id="custom-order" aria-label="Order for your commander" placeholder="Or write an order…" maxlength="160" value="${esc(order)}" ${cp ? "" : "disabled"}>` : ""}
     <p class="fine">${order ? "Queued · costs 1 CP" : "Optional · 1 CP per order"}</p>
-    ${model ? `<p class="fine cost-note">${d.provider === "shared" ? "Uses one shared request per turn." : "Your key will be charged each turn."}</p>` : ""}
+    ${usage ? `<p class="fine cost-note">${esc(usage)}</p>` : ""}
     ${watching ? `<p class="spectator fine">Spectator view · Both commanders still play through fog.</p>` : ""}
     ${notice ? `<p class="tip">${esc(notice)}</p>` : ""}
   </div>
@@ -239,6 +266,7 @@ export function invitePanel(code: string, name: string) {
     <p id="room-connection" class="error" role="status" hidden></p>
     ${cliInvite(code)}
     <button class="text-link" id="abandon">Close room</button></div>`;
+  bindCliInvite();
   $("#copy-code").onclick = () => void copy(prettyCode(code),"Room code copied");
   $("#copy-link").onclick = () => void copy(url,"Invite link copied");
   if ($("#share")) $("#share").onclick = () => navigator.share({ title: "Agents of the Empire", url }).catch(e => {
