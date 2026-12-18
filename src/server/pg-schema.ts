@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS empire.commanders (
   prompt text CHECK (prompt IS NULL OR (length(prompt)<=2000 AND (data->>'published')::boolean)),
   UNIQUE(handle,id)
 );
+-- Opt-in prompt battles are independent of public visibility. The sealed
+-- text is authenticated and encrypted by the app before it reaches SQL.
+ALTER TABLE empire.commanders ADD COLUMN IF NOT EXISTS sealed_prompt text;
+ALTER TABLE empire.commanders ADD COLUMN IF NOT EXISTS prompt_locked boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS available_prompts ON empire.commanders(id) WHERE sealed_prompt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS commanders_rating ON empire.commanders (((data->>'rating')::int) DESC);
 CREATE TABLE IF NOT EXISTS empire.tickets (
   id text UNIQUE NOT NULL CHECK (id ~ '^[a-f0-9]{20}$'),

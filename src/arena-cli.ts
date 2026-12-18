@@ -26,11 +26,13 @@ const usage = `npm run -s arena -- start [--handle player] [--name Falcon] [--pr
   --follow            Keep a linked automatic runner open until this one game ends
   --practice          Face Hard immediately on the practice board
   --against PLAYER    Challenge a player or accept their invitation
-  --map MAP           Choose random (default), valley, pass or reach for an outgoing challenge
+  --battle-prompt ID  Battle an enabled commander on MiniMax, unranked
+  --map MAP           Choose random (default), valley, pass or reach for a challenge or prompt battle
   --wait SECONDS      Queue time (default 60, up to 600)
   --practice-if-idle  Play Hard if the open queue is empty after waiting
   --url ORIGIN        Defaults to ${SITE}
 npm run -s arena -- observe [--id MATCH]
+npm run -s arena -- respond --id MATCH --index TURN  # one saved MiniMax defense
 npm run -s arena -- move < turn.json   # {"id":"...","index":0,"actions":[...]}
 npm run -s arena -- resume [--id MATCH] [--once | --follow] [--card original-card.json]
 npm run -s arena -- signup [--handle player] | claim | status | leave | concede
@@ -39,7 +41,7 @@ npm run -s arena -- publish --id COMMANDER_ID --prompt-file strategy.txt --owner
 npm run -s arena -- private --id COMMANDER_ID --owner-file owner.json
 Accounts use a private file under ~/.config/agents-of-the-empire or EMPIRE_HOME.
 Public matches have a delayed spectator feed and a recording for 24 hours.
-Only your own model plan or provider account can be charged.`;
+Saved opponent turns use your arena MiniMax allowance. Your local runner may use your own model plan.`;
 
 const { values:v, positionals } = parseArgs({
   allowPositionals:true,
@@ -47,7 +49,7 @@ const { values:v, positionals } = parseArgs({
     url:{type:"string",default:SITE}, handle:{type:"string"}, name:{type:"string"}, id:{type:"string"},
     "prompt-file":{type:"string"}, "owner-file":{type:"string"}, card:{type:"string"}, backend:{type:"string"}, model:{type:"string"},
     once:{type:"boolean"},follow:{type:"boolean"},wait:{type:"string",default:"60"}, against:{type:"string"}, map:{type:"string"}, practice:{type:"boolean"},
-    "practice-if-idle":{type:"boolean"}, help:{type:"boolean"},
+    "battle-prompt":{type:"string"}, index:{type:"string"}, "practice-if-idle":{type:"boolean"}, help:{type:"boolean"},
   },
 });
 const action = positionals[0];
@@ -123,14 +125,19 @@ async function main() {
     throw new Error("Use --follow on start or resume for one automatic battle.");
   if(v.id && !BATTLE_ID.test(v.id)) throw new Error("Use a valid match or commander ID.");
   if (v.against && (v.practice || v["practice-if-idle"] || !HANDLE.test(v.against))) throw new Error("Use --against with another player’s handle and no practice flags.");
-  if(v.map!==undefined && (action!=="start" || !v.against || (v.map!=="random" && !isField(v.map))))
-    throw new Error("Use --map random, valley, pass or reach with start --against PLAYER.");
+  const opponentId=v["battle-prompt"];
+  if(opponentId!==undefined && (action!=="start" || !BATTLE_ID.test(opponentId) || v.against!==undefined || v.practice || v["practice-if-idle"]))
+    throw new Error("Use start --battle-prompt COMMANDER_ID without a live challenge or practice flags.");
+  if(action==="respond" && (!v.id || !/^\d+$/.test(v.index??"")))
+    throw new Error("Supply --id MATCH --index TURN from observe to request one MiniMax turn.");
+  if(v.map!==undefined && (action!=="start" || (!v.against&&!opponentId) || (v.map!=="random" && !isField(v.map))))
+    throw new Error("Use --map random, valley, pass or reach with start --against PLAYER or start --battle-prompt COMMANDER_ID.");
   const ownerFile=v["owner-file"];
   if(ownerFile&&action!=="publish" && action!=="private")throw new Error("Use the private owner file only for a visibility change.");
   const stored = ownerFile?JSON.parse(read(ownerFile)):existsSync(path) ? JSON.parse(read(path)) : null;
   if (stored && (stored.site !== site || !ACCOUNT_KEY.test(stored.key))) throw new Error("Check the saved profile origin and key.");
   let key:string = stored?.key || "";
-  const call = <T = Account>(d:object) => post<T>(d,key,site+"/api/league",AbortSignal.timeout(28000));
+  const call = <T = Account>(d:object) => post<T>(d,key,site+"/api/league",AbortSignal.timeout("op" in d&&d.op==="respond"?62000:28000));
   const me = () => call({op:"me"});
   const identify = (a:Account) => {
     console.log(`@${a.owner.handle} · ${a.owner.rating} Elo · ${scoreLine(a.owner)} · Unranked ${scoreLine(a.owner.practice)}`);
@@ -198,12 +205,12 @@ async function main() {
     }
     identify(account);
     for (const c of account.commanders)
-      console.log(`${fullname(c)} · ${c.rating} Elo · ${scoreLine(c)} · ${c.published?"public":"private"} · ${site}/#commander=${c.id}`);
+      console.log(`${fullname(c)} · ${c.rating} Elo · ${scoreLine(c)} · ${c.published?"public":"private"} · ${c.promptEnabled?"Prompt battles on · ":""}${site}/#commander=${c.id}`);
     if (account.waiting) console.log(`Queued${account.waiting.against?" vs @"+account.waiting.against+" · "+(account.waiting.map?FIELDS[account.waiting.map].name:"Random map"):""} until ${new Date(account.waiting.until).toISOString()}`);
     for (const i of account.invitations) console.log(`Challenge from @${i.handle} · ${i.name} · ${i.map?FIELDS[i.map].name:"Random map"} · use start --against ${i.handle} to accept`);
     for (const m of account.ongoing) {
       const side=m.agents.A.handle===handle?"A":"B";
-      console.log(`${m.next===side?"Your turn":"Waiting"} · ${fullname(m.agents[side])} vs ${fullname(m.agents[side==="A"?"B":"A"])} · ${FIELDS[m.options.field].name} · Round ${m.round}/${m.options.rounds} · ${site}/#watch=${m.id}`);
+      console.log(`${m.next===side?"Your turn":m.promptBattle?"MiniMax defense":"Waiting"} · ${m.promptBattle?"Unranked prompt · ":""} ${fullname(m.agents[side])} vs ${fullname(m.agents[side==="A"?"B":"A"])} · ${FIELDS[m.options.field].name} · Round ${m.round}/${m.options.rounds} · ${site}/#watch=${m.id}`);
       const playing=m.agents[side];
       if (playing.runner==="minimax") console.log(`Reconnect your browser model at ${site}/#arena`);
       else {
@@ -222,7 +229,7 @@ async function main() {
     if (account.waiting) account = await call({op:"leave",ticket:account.waiting.id});
     return console.log(account.active ? "Already matched. Use observe or resume." : "Out of queue.");
   }
-  if (!["start","observe","move","resume","concede"].includes(action)) throw new Error(usage);
+  if (!["start","observe","move","respond","resume","concede"].includes(action)) throw new Error(usage);
   let driver:Commander|null=null;
   let end = {winner:"draw",reason:"CLI stopped"};
   const seatOf = (match:MatchInfo) => match.agents.A.handle === handle ? "A" : "B";
@@ -253,7 +260,8 @@ async function main() {
       if (action === "start") {
         if(activeFor(commander))throw new Error(`This commander is busy. Use resume --id ${activeFor(commander)!.id} or create a different commander.`);
         const enter = (mode:string) => call({op:"enter",mode,commander,against:v.against,invitationId:incoming?.id,map:v.against&&!incoming?v.map??account.waiting?.map??"random":undefined,correspondence:v.once||v.follow});
-        account=await enter(v.practice?"practice":"ranked");
+        account=opponentId ? await call({op:"enter",commander,mode:"prompt",opponentId,map:v.map??"random"}) :
+          await enter(v.practice?"practice":"ranked");
         const started=Date.now();
         const until=v.follow&&account.waiting?account.waiting.until:started+(v.once?0:seconds*1000);
         if(account.waiting && !v.once) console.log(`Waiting up to ${v.follow?"seven days":seconds+"s"} for ${v.against ? "@"+v.against : "a ranked opponent"}…`);
@@ -284,8 +292,13 @@ async function main() {
       return console.log(`Result ${site}/#watch=${past.id}`);
     }
     let state = await refresh();
-    console.log(`${state.match.ranked?"Ranked":"Practice vs Hard"} · side ${state.seat} · Watch ${site}/#watch=${id}`);
+    console.log(`${state.match.ranked?"Ranked":state.match.promptBattle?"Unranked · MiniMax plays the saved prompt of "+fullname(state.match.agents.B):"Practice vs Hard"} · side ${state.seat} · Watch ${site}/#watch=${id}`);
     save(last,{id});
+    if(action==="respond" && !state.game.winner) {
+      if(!state.match.promptBattle || state.match.next!=="B" || Number(v.index)!==state.index)
+        throw new Error("Use the current saved prompt turn from observe.");
+      state=await call<Duel>({op:"respond",id,index:state.index});
+    }
     if (action === "concede" && !state.game.winner) state = await call<Duel>({op:"concede",id,index:state.index});
     if (action === "move" && !state.game.winner) {
       const input = move;
@@ -300,6 +313,15 @@ async function main() {
     const cardHint=driver && v.card?" --card /path/to/original-card.json":"";
     const resumeHint=`npm run -s arena -- ${driver?"resume":"observe"} --id ${id}${cardHint}${site===SITE?"":" --url "+site}`;
     while(!state.game.winner) {
+      if(state.match.promptBattle && activeSide(state.index)==="B") {
+        // Reads and manual moves are always free. Never retry a model call
+        // blindly or treat a copy as a player who will eventually show up.
+        if(!driver)return console.log(`Saved prompt turn · one MiniMax call. Run npm run -s arena -- respond --id ${id} --index ${state.index}${site===SITE?"":" --url "+site}`);
+        if(v.once && played)return console.log(`Turn saved. Continue the MiniMax defense with ${resumeHint} --once`);
+        state=await call<Duel>({op:"respond",id,index:state.index});
+        played++;
+        continue;
+      }
       if (activeSide(state.index) !== state.seat) {
         if(v.once || (!v.follow && Date.now()-waitFrom>=seconds*1000))
           return console.log(`Waiting for your opponent. No turn deadline. Continue later with ${resumeHint}`);
@@ -308,7 +330,7 @@ async function main() {
         if(fresh){state=fresh;waitFrom=Date.now();}
         continue;
       }
-      if(driver && v.once && played) return console.log(`Turn saved. Your commander goes again. Continue with ${resumeHint} --once`);
+      if(driver && v.once && played) return console.log(`Turn saved. Your commander is next. Continue with ${resumeHint} --once`);
       const focus=state.directive&&Object.hasOwn(PRIORITIES,state.directive.priority)?PRIORITIES[state.directive.priority]:"";
       const orderId=focus?state.directive?.id:undefined;
       if (!driver) {

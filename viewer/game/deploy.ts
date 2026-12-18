@@ -7,10 +7,11 @@ import { bindPlayers, playerSearch } from "./players.ts";
 import { choices, tabs } from "./commander.ts";
 import { nav } from "./hub.ts";
 import { icon } from "./icons.ts";
-import { copy, downloadText, message, player, read, request } from "./league.ts";
+import { copy, downloadText, exportLogin, message, player, read, request } from "./league.ts";
 import { go, portrait, previewMap } from "./lobby.ts";
 import { formError, isWeb, problem, strategies } from "./profiles.ts";
-import { $, confirmAction, esc, modal, prefs, stage, toast } from "./ui.ts";
+import { bindPromptMap, containsCredential, promptLimits, promptParams, promptTarget, strategyFromFile } from "./prompt-battle.ts";
+import { $, confirmAction, dialog, esc, modal, prefs, stage, toast } from "./ui.ts";
 import { duelHeader, fieldMarkup, inspect, totals } from "./watch.ts";
 
 type Mode="ranked"|"practice"|"challenge";
@@ -23,10 +24,12 @@ export function deploy(params:URLSearchParams) {
   const life=new AbortController();
   const signal=life.signal;
   let timer=0, field:Board|undefined;
-  let commander="", mission="";
+  let commander="", mission="", useSaved=false, callsLeft=0;
   let account:Account;
+  const opponentId=params.get("opponentId");
+  let saved:Commander|undefined;
   const rival=(params.get("against")||"").toLowerCase();
-  let against=HANDLE.test(rival)?rival:"";
+  let against=opponentId===null&&HANDLE.test(rival)?rival:"";
   const invitation=params.get("invite")||undefined;
   const initialMap=params.get("map");
   let choice:Field|undefined=isField(initialMap)?initialMap:undefined;
@@ -36,9 +39,10 @@ export function deploy(params:URLSearchParams) {
   let mode:Mode=against?"challenge":params.get("mode")==="practice"?"practice":"ranked";
   let state:Duel|undefined, paused=false, busy=false, fault="", order="", single=false;
   let edit=params.get("edit")==="1";
-  const activeFor=(a:Account,c:string)=>a.ongoing.find(m=>m.agents.A.id===c||m.agents.B.id===c);
+  const activeFor=(a:Account,c:string)=>a.ongoing.find(m=>m.agents.A.id===c||(!m.promptBattle&&m.agents.B.id===c));
   const call=<T=Account>(d:object)=>request<T>(d,undefined,signal);
-  nav("Send a commander","arena","");
+  const back="arena"+(opponentId===null?against?"&against="+against:"":promptParams(opponentId,choice));
+  nav(opponentId===null?"Send a commander":"Battle prompt",back,"");
   stage.innerHTML='<section class="hall panel loading">Finding your commanders…</section>';
   function stop() {
     clearTimeout(timer);
@@ -49,19 +53,24 @@ export function deploy(params:URLSearchParams) {
   }
   function saveStrategy(text:string,name:string) {
     if (!text) return toast("Enter a strategy first.");
-    if (/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(text))
+    if (containsCredential(text))
       return toast("Remove credentials from the strategy before saving.");
     downloadText(`strategy-${name.toLowerCase().replace(/[^\p{L}\p{N}._-]+/gu,"-")||"commander"}.txt`,text+"\n");
     toast("Keep your strategy file private.");
   }
   async function open() {
-    if (!player()) return go("arena"+(against?"&against="+against:""));
+    if (!player()) return go(back);
     account=await call({op:"me"});
+    if(opponentId!==null){
+      if(account.waiting)throw new Error("Leave the queue or cancel your ranked challenge before starting a prompt battle.");
+      saved=await promptTarget(opponentId,signal);
+    }
     if(signal.aborted)return;
     const selected=params.get("deploy")||"";
     const active=activeFor(account,selected);
     if (params.has("game") && params.get("game")!==active?.id) throw new Error("This battle has ended or belongs to a different commander.");
     const already=!edit && (active || account.waiting?.commander===selected) ? selected : "";
+    if(saved&&already)throw new Error("This commander is busy. Choose a free commander for this prompt battle.");
     if (already) edit=false;
     const target=already || selected;
     const c=account.commanders.find(c=>c.id===target);
@@ -74,34 +83,47 @@ export function deploy(params:URLSearchParams) {
       against=account.waiting.against;
       mode=against?"challenge":"ranked";
     }
-    let prompt=c?strategies.get(c.id)||"":"";
-    if(c?.published&&!prompt)prompt=(await read<CommanderPage>({op:"commander",id:c.id},signal)).prompt||"";
     const budget=await call<Allowance>({op:"allowance"});
+    callsLeft=budget.remaining;
+    useSaved=!!(c&&isWeb(c)&&c.promptEnabled&&budget.promptStorage&&!edit&&account.access==="owner");
+    let prompt=c&&!useSaved?strategies.get(c.id)||"":"";
+    if(!useSaved&&c?.published&&!prompt)prompt=(await read<CommanderPage>({op:"commander",id:c.id},signal)).prompt||"";
     if(!signal.aborted) form(budget,c,prompt,!!already);
   }
   function form(budget:Allowance,c?:Commander,prompt="",reconnect=false) {
     const locked=c&&!edit;
     const enabled=budget.enabled&&budget.remaining>0;
-    const list=account.commanders.filter(isWeb);
+    const list=account.commanders.filter(u=>isWeb(u)&&(!saved||(!activeFor(account,u.id)&&u.id!==account.waiting?.commander)));
     const active=c?activeFor(account,c.id):undefined;
+    const opponent=saved||(active?.promptBattle?active.agents.B:undefined);
     stage.innerHTML=`<section class="hall panel enlist">
       <div class="inline identity-title">${portrait("A")}<div><span class="kicker">@${esc(player())}</span>
-      <h1>${reconnect?"Resume commander":edit?"New revision":"Send a commander"}</h1></div></div>
+      <h1>${reconnect?"Resume commander":edit?"New revision":saved?"Battle prompt":"Send a commander"}</h1></div></div>
       <form autocomplete="off" id="enlist-form" class="stack-form">
+        ${opponent?`<div class="prompt-rival">
+          <div><span class="kicker">Saved opponent · Unranked</span>
+            <h2><a href="#commander=${opponent.id}">${esc(fullname(opponent))} · @${esc(opponent.handle)}</a></h2>
+            <p class="fine">Only your Global and Unranked records and their saved defense change. No Elo change.</p>
+          </div>
+          ${reconnect?"":mapPicker(choice)}
+        </div>`:""}
         ${!reconnect&&!edit&&list.length?`<label class="field">Commander<select id="existing">
           <option value="">New commander</option>${list.slice().reverse().map(u=>`<option value="${u.id}" ${u.id===c?.id?"selected":""}>${esc(fullname(u))} · ${esc(u.model)}</option>`).join("")}</select></label>`:""}
         <div class="enlist-grid">
           <div class="stack-form">
             <label class="field">Commander name<input id="general-name" required maxlength="22" autocomplete="off" placeholder="Falcon" value="${esc(c?.name||"")}" ${c?"readonly":""}></label>
-            <label class="field">Strategy prompt <span class="optional">${c?.published&&locked?"Public":"Private"}</span>
+            ${useSaved?`<div class="save-player" id="use-saved">
+              <h3>${icon("shield",18)} Use saved strategy</h3>
+              <p class="fine">The arena sends this revision’s saved strategy directly to MiniMax on your turns.</p>
+            </div>`:`<label class="field">Strategy prompt <span class="optional">${c?.published&&locked?"Public":"Private"}</span>
               <textarea id="strategy-prompt" rows="6" required maxlength="${PROMPT_MAX}" ${locked&&prompt?"readonly":""}
                 placeholder="${locked?"Enter the exact prompt from this revision.":esc(orderExample)}">${esc(prompt)}</textarea></label>
             <div class="between strategy-tools">
               ${!locked?'<button type="button" class="text-link" id="example-strategy">Use example</button>':""}
               ${!locked||!prompt?'<button type="button" class="text-link" id="load-strategy">Load file</button><input type="file" hidden id="strategy-file" accept=".txt,text/plain">':""}
-              <button type="button" class="text-link" id="save-strategy">Save strategy</button>
-            </div>
-            ${locked?`<p class="fine">${prompt?"This revision keeps its original strategy.":"Load your original text file or paste the exact strategy."}${!reconnect?` <a id="new-revision" class="text-link" href="#deploy=${c.id}&edit=1">New revision</a>`:""}</p>`:
+              <button type="button" class="text-link" id="save-strategy">Download text</button>
+            </div>`}
+            ${locked?`<p class="fine">${useSaved?"":prompt?"This revision keeps its original strategy.":"Load your original text file or paste the exact strategy."}${!reconnect?` <a id="new-revision" class="text-link" href="#deploy=${c.id}&edit=1">New revision</a>`:""}</p>`:
               `<p class="fine">Keep your text to resume later. You can paste it back in. Only you can publish it. ${PROMPT_MAX} characters max.</p>`}
           </div>
           <div class="stack-form">
@@ -110,25 +132,31 @@ export function deploy(params:URLSearchParams) {
               <h2>${icon("sparkle",22)} MiniMax M3.1 Flash</h2>
               <p class="fine">MiniMax receives your strategy and your commander’s view of the map. Keep sensitive information out of your prompt.</p>
               <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of ${SHORT_ROUNDS} turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
-              <p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>
+              ${opponent?`<p class="fine">Both sides use your MiniMax allowance. Up to ${SHORT_ROUNDS*2} calls over ${SHORT_ROUNDS} rounds. Your battle pauses when calls run out.</p>${promptLimits}`:
+                '<p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>'}
             </section>
-            <a class="text-link" href="#arena${against?"&against="+against:""}">Use your own agent ${icon("right",11)}</a>
+            ${!opponent||saved?`<a class="text-link" id="use-agent" href="#${back}">Use your own agent ${icon("right",11)}</a>`:""}
+            ${saved&&!account.passkey&&!account.temporary?`<p class="fine">Sign-in lasts for this tab. <button type="button" class="text-link" id="backup-player">Download account file</button> to return later.</p>`:""}
           </div>
         </div>
-        ${reconnect?`<p class="fine">Your commander is ${active?"in a battle":"already queued"}. Reconnect to play when it’s your turn.</p>`:`
+        ${reconnect?`<p class="fine">Your commander is ${active?"in a battle":"already queued"}. Reconnect to play when it’s your turn.</p>`:saved?"":`
           <div class="field" id="queue-mode">Opponent${tabs([["ranked","Ranked"],["challenge","Challenge"],["practice","Hard CPU"]],mode,"Opponent")}</div>
           <div id="opponent-field">${playerSearch(against)}<div id="map-choice">${mapPicker(choice)}</div><p class="fine invited-map" hidden></p></div>
           <p id="mode-note" class="fine"></p>`}
         <label class="inline cadence"><input type="checkbox" id="single-turn" ${reconnect?"checked":""}><span>Pause after each model turn
           <small id="cadence-note">No turn deadline. You can close the game and continue later.</small></span></label>
-        <p class="fine">One public battle · Up to ${SHORT_ROUNDS} model turns. Spectators follow two rounds behind.</p>
+        <p class="fine">One public battle · Up to ${SHORT_ROUNDS} ${opponent?"rounds":"model turns"}. Spectators follow two rounds behind.</p>
         ${errorBox}
-        <button type="submit" class="btn gold full" id="enlist" ${enabled?"":"disabled"}>${icon("swords")} <span>Resume battle</span></button>
+        <button type="submit" class="btn gold full" id="enlist" ${enabled?"":"disabled"}>${icon("swords")} <span>${saved?"Start prompt battle":"Resume battle"}</span></button>
+        ${!opponent&&!reconnect&&budget.promptStorage&&(!locked||!c.promptEnabled)?
+          `<div class="save-defense"><button type="button" class="btn small" id="save-defense" aria-haspopup="dialog">${icon("shield")} Save for prompt battles</button>
+          <p class="fine">Let others battle your strategy on MiniMax. No game starts and no turns are spent.</p></div>`:""}
       </form>
     </section>`;
     const root=$<HTMLFormElement>("#enlist-form");
     const picker=$<HTMLSelectElement>("#existing");
     function opponentParams(){
+      if(saved)return promptParams(saved.id,choice);
       if(mode==="practice")return "&mode=practice";
       if(mode!=="challenge")return "";
       const name=currentRival();
@@ -139,7 +167,8 @@ export function deploy(params:URLSearchParams) {
     if(picker)picker.onchange=()=>go("deploy"+(picker.value?"="+picker.value:"")+opponentParams());
     const area=$<HTMLTextAreaElement>("#strategy-prompt");
     const cadence=$<HTMLInputElement>("#single-turn");
-    $("#save-strategy").onclick=()=>saveStrategy(area.value.trim(),input("#general-name"));
+    if(!useSaved)$("#save-strategy").onclick=()=>saveStrategy(area.value.trim(),input("#general-name"));
+    if($("#backup-player"))$("#backup-player").onclick=()=>{exportLogin();toast("Keep this sign-in file private.");};
     const strategyFile=$<HTMLInputElement>("#strategy-file");
     if (strategyFile) {
       $("#load-strategy").onclick=()=>strategyFile.click();
@@ -148,11 +177,7 @@ export function deploy(params:URLSearchParams) {
         if(!file)return;
         strategyFile.value="";
         try {
-          if(file.size>PROMPT_MAX*4+4) throw new Error("Choose a strategy file of up to 2,000 characters.");
-          const text=(await file.text()).replace(/\r\n?/g,"\n").trim();
-          if(!text||text.length>PROMPT_MAX||text.includes("\u0000")) throw new Error("Choose a plain text file of 1–2,000 characters.");
-          if (/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(text))
-            throw new Error("This looks like a credential. Load only the strategy text file.");
+          const text=await strategyFromFile(file);
           if(!root.isConnected)return;
           area.value=text;
           $("#form-error").hidden=true;
@@ -163,7 +188,15 @@ export function deploy(params:URLSearchParams) {
       if(!area.value.trim())area.value=orderExample;
       else confirmAction("Replace your draft?","The example will replace the text in this form.","Replace",()=>{area.value=orderExample;});
     };
-    if(!reconnect) {
+    if(saved){
+      bindPromptMap(map=>{
+        choice=map;
+        $<HTMLAnchorElement>("#use-agent").hash="arena"+opponentParams();
+        $<HTMLAnchorElement>("#back").hash="arena"+opponentParams();
+        const revision=$<HTMLAnchorElement>("#new-revision");
+        if(revision&&c)revision.hash="deploy="+c.id+"&edit=1"+opponentParams();
+      });
+    }else if(!reconnect) {
       const rivals=bindPlayers(true,signal);
       const revision=$<HTMLAnchorElement>("#new-revision");
       const updateRevision=()=>{if(revision&&c)revision.hash="deploy="+c.id+"&edit=1"+opponentParams();};
@@ -197,34 +230,39 @@ export function deploy(params:URLSearchParams) {
       cadence.onchange=paint;
       choices<Mode>("#queue-mode",next=>{mode=next;paint();});
     }
-    root.onsubmit=async e=>{
-      e.preventDefault();
+    async function submit(saveOnly=false){
       const button=$<HTMLButtonElement>("#enlist");
-      if(button.disabled)return;
+      if(root.inert||(!saveOnly&&button.disabled))return;
       button.disabled=true; root.inert=true; $("#form-error").hidden=true;
       try {
-        if(!reconnect){
+        if(!saveOnly&&!reconnect&&!saved){
           against=mode==="challenge"?currentRival():"";
           accepted=against?invited(against)?.id:undefined;
           if(against&&against===rival&&invitation&&accepted!==invitation)
             throw new Error("This invitation has changed. Check your challenges before accepting.");
           choice=selectedMap();
         }
-        if(mode==="challenge" && (!HANDLE.test(against)||against===player()))throw new Error("Enter another player’s handle.");
+        if(!saveOnly&&mode==="challenge" && (!HANDLE.test(against)||against===player()))throw new Error("Enter another player’s handle.");
         single=cadence.checked;
-        mission=input("#strategy-prompt");
-        if(!mission)throw new Error("Enter a strategy for your commander.");
-        if(/(?:emp_[a-f0-9]{64}|(?:sk-|vck_|vercel_)[\w-]{16,})/i.test(mission))
-          throw new Error("Remove credentials from the strategy.");
         const terms=entryTerms();
-        const digest=await fingerprint(mission);
-        const joined=await call({op:"enlist",name:input("#general-name"),runner:"minimax",model:HOSTED_MODEL,fingerprint:digest,
-          ...(locked&&{expected:c.id})});
-        commander=joined.enlisted!;
-        if(locked&&commander!==c.id)throw new Error("This revision needs the original strategy.");
-        if(!edit&&c && !isWeb(c))throw new Error("Resume this commander from the CLI.");
-        strategies.set(commander,mission);
-        account=joined;
+        if(useSaved&&c)commander=c.id;
+        else{
+          mission=input("#strategy-prompt");
+          if(!mission)throw new Error("Enter a strategy for your commander.");
+          if(containsCredential(mission))throw new Error("Remove credentials from the strategy.");
+          const digest=await fingerprint(mission);
+          account=await call({op:"enlist",name:input("#general-name"),runner:"minimax",model:HOSTED_MODEL,fingerprint:digest,
+            ...(locked&&{expected:c.id}),...(saveOnly&&{saveOnly:true})});
+          if(signal.aborted)return;
+          commander=account.enlisted!;
+          if(locked&&commander!==c.id)throw new Error("This revision needs the original strategy.");
+          strategies.set(commander,mission);
+        }
+        if(saveOnly){
+          await call({op:"defense",commanderId:commander,enabled:true,prompt:mission});
+          if(!signal.aborted){go("commander="+commander);toast("Prompt battles enabled. No battle started.");}
+          return;
+        }
         if(!reconnect){
           if(activeFor(account,commander)) throw new Error("This commander is already playing. Resume from your player page, or use a different name or strategy.");
           account=await enter(terms);
@@ -238,11 +276,21 @@ export function deploy(params:URLSearchParams) {
           if(root.isConnected)formError(err);
           else problem(err);
         }
-      } finally {button.disabled=false;root.inert=false;}
+      } finally {button.disabled=!enabled;root.inert=false;}
+    }
+    root.onsubmit=e=>{e.preventDefault();void submit();};
+    if($("#save-defense"))$("#save-defense").onclick=()=>{
+      if(!$<HTMLInputElement>("#general-name").reportValidity()||!area.reportValidity())return;
+      dialog("Enable prompt battles?",`<p>Save this commander without starting a game. The arena keeps an encrypted copy of the strategy and sends it to MiniMax for defense turns. Moves and replays are public. Keep secrets out of your prompt.</p>
+        <p class="fine">Challengers use their own allowance. Your prompt’s visibility stays the same. Disable prompt battles on the commander profile to delete the encrypted copy.</p>
+        <div class="actions"><button class="text-link" id="cancel-defense">Cancel</button>
+          <button class="btn gold" id="set-defense">Enable prompt battles</button></div>`);
+      $("#cancel-defense").onclick=()=>modal.close();
+      $("#set-defense").onclick=()=>{modal.close();void submit(true);};
     };
   }
-  const entryTerms=()=>({mode:mode==="practice"?"practice":"ranked",against,
-    invitationId:accepted,map:against&&!accepted?choice??"random":undefined,correspondence:single});
+  const entryTerms=()=>saved?{mode:"prompt",opponentId:saved.id,map:choice??"random"}:{mode:mode==="practice"?"practice":"ranked",against,
+    invitationId:accepted,map:against&&!accepted?choice??"random":undefined,correspondence:single};
   const enter=(terms=entryTerms())=>call({op:"enter",commander,...terms});
   async function connect() {
     if(signal.aborted)return;
@@ -261,7 +309,7 @@ export function deploy(params:URLSearchParams) {
       <div class="search-state"><span class="signal"></span> In queue · No model calls yet</div>
       ${against?`<button class="btn full" id="invite-rival">${icon("copy")} Copy challenge link</button>`:
         '<button class="btn full" id="practice-instead">Leave queue and play Hard</button><p class="fine">Practice uses the arena model and leaves your rank unchanged.</p>'}
-      <button class="text-link" id="backup-queue">Save strategy</button>
+      <button class="text-link" id="backup-queue" ${useSaved?"hidden":""}>Save strategy</button>
       ${against||single?'<a class="text-link" href="#arena">Save and exit</a>':""}
       <button class="text-link" id="cancel-queue">${against?"Cancel challenge":"Leave queue"}</button>
       ${errorBox}
@@ -305,13 +353,13 @@ export function deploy(params:URLSearchParams) {
 
   async function fight(m:MatchInfo,remote=false) {
     clearTimeout(timer);
-    nav("Agent battle","arena",'<button class="tool labelled" id="share-watch" aria-label="Share battle">'+icon("share",17)+'<span>Share</span></button>');
+    nav(m.promptBattle?"Prompt battle":"Agent battle","arena",'<button class="tool labelled" id="share-watch" aria-label="Share battle">'+icon("share",17)+'<span>Share</span></button>');
     stage.innerHTML=`<div class="broadcast owner-feed">
       <section class="feed-map">${fieldMarkup}
         <div class="inset match-strip"><span id="round-state">Joining battle…</span><span id="countdown"></span></div>
       </section>
       <section class="booth panel">
-        <div class="between"><span class="kicker">${m.ranked?"Ranked":"Practice"} · ${esc(FIELDS[m.options.field].name)}</span>
+        <div class="between"><span class="kicker">${m.ranked?"Ranked":m.promptBattle?"Unranked · Prompt battle":"Practice"} · ${esc(FIELDS[m.options.field].name)}</span>
         <a class="text-link" href="#watch=${m.id}" target="_blank" rel="noopener">Watch ↗</a></div>
         ${duelHeader(m)}
         <div class="result-strip" role="status"><h3 id="commander-state">Connecting…</h3><p class="fine" id="mission-state"></p></div>
@@ -325,7 +373,7 @@ export function deploy(params:URLSearchParams) {
           <button class="text-link" id="concede">Resign</button></div>
         <div class="booth-actions" id="complete-actions" hidden><a class="btn gold" href="#watch=${m.id}">Watch replay</a>
           <a href="#commander=${commander}" class="text-link">View record</a></div>
-        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. You can close this page.":"No turn deadline. Leave and resume later with the same commander. Closing this page pauses MiniMax."}</p>
+        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. You can close this page.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Resume later with the same commander.":"No turn deadline. Leave and resume later with the same commander. Closing this page pauses MiniMax."}</p>
         <p id="model-usage" class="fine" hidden></p>
         <div class="between"><button class="text-link" id="backup-battle">Save strategy</button><a class="text-link" id="save-exit" href="#arena">Save and exit</a></div>${errorBox}
       </section>
@@ -335,11 +383,21 @@ export function deploy(params:URLSearchParams) {
     const orderField=$<HTMLSelectElement>("#directive");
     const sendOrder=$<HTMLButtonElement>("#give-order");
     const pause=$<HTMLButtonElement>("#pause-model");
-    pause.hidden=$("#backup-battle").hidden=remote;
+    pause.hidden=remote;
+    $("#backup-battle").hidden=remote||useSaved;
     const concede=$<HTMLButtonElement>("#concede");
     field=new Board(m.options.field,i=>{if(state)inspect(state.game,i);});
     const fetchState=()=>call<Duel>({op:"duel",id:m.id});
     const isMine=()=>state && activeSide(state.index)===state.seat;
+    const defenseTurn=()=>state?.seat==="A"&&state.match.promptBattle&&!state.match.ranked&&state.match.next==="B"&&activeSide(state.index)==="B";
+    const canRun=()=>!remote&&!paused&&(isMine()||defenseTurn());
+    async function checkAllowance(){
+      const budget=await call<Allowance>({op:"allowance"});
+      callsLeft=budget.remaining;
+      if(callsLeft)return "";
+      return budget.reset?`Your battle is saved. MiniMax calls become available ${new Date(budget.reset).toLocaleString()}.`:
+        "Your battle is saved. Return when MiniMax is available.";
+    }
     let generation=0;
     const left=()=>{
       if(!state||signal.aborted)return;
@@ -357,15 +415,15 @@ export function deploy(params:URLSearchParams) {
       left();
       $("#round-state").textContent=`Round ${game.turn} of ${m.options.rounds} · ${seat==="A"?"Azure":"Ember"} view`;
       $("#commander-state").textContent=done ? !match.counted ? "No contest" : game.winner==="draw"?"Draw":game.winner===seat?"Victory":"Defeat" :
-        busy ? remote?"Updating orders…":"Commander thinking…" : paused&&!remote ? "Commander paused" : own ? "Your commander’s turn" : "Rival’s turn";
-      $("#mission-state").textContent=done ? `${match.scores?.A} – ${match.scores?.B} · ${match.counted ? m.ranked?"Ranked result":"Practice result" : "Both sides must move"}` :
-        `${fullname(c)} · ${c.model}`;
+        busy ? remote?"Updating orders…":defenseTurn()?"Saved prompt thinking…":"Commander thinking…" : paused&&!remote ? "Commander paused" : own ? "Your commander’s turn" : defenseTurn()?"Saved prompt’s turn":"Rival’s turn";
+      $("#mission-state").textContent=done ? `${match.scores?.A} – ${match.scores?.B} · ${match.counted ? m.ranked?"Ranked result":m.promptBattle?"Unranked result":"Practice result" : "No contest"}` :
+        defenseTurn()?`${fullname(m.agents.B)} · MiniMax defense`:`${fullname(c)} · ${c.model}`;
       $("#ongoing").hidden=$("#orders").hidden=done;
       $("#complete-actions").hidden=!done;
       $("#cp-note").textContent=`${cp} available`;
       const usage=state.usage;
       $("#model-usage").hidden=!usage;
-      if(usage)$("#model-usage").textContent=`MiniMax · ${usage.calls} turn${usage.calls===1?"":"s"}${usage.reported?` · ${(usage.inputTokens+usage.outputTokens).toLocaleString()} tokens${usage.calls!==usage.reported?" reported":""}`:""}`;
+      if(usage)$("#model-usage").textContent=`${m.promptBattle?"Your side · ":""}MiniMax · ${usage.calls} turn${usage.calls===1?"":"s"}${usage.reported?` · ${(usage.inputTokens+usage.outputTokens).toLocaleString()} tokens${usage.calls!==usage.reported?" reported":""}`:""}`;
       const queued=remote&&state.directive?PRIORITIES[state.directive.priority]:order?PRIORITIES[order as keyof typeof PRIORITIES]:"";
       $("#next-order").textContent=queued ? "Next turn · "+queued : "Guide your agent’s next decision.";
       sendOrder.textContent=remote&&queued?"Cancel order":"Send order";
@@ -379,7 +437,7 @@ export function deploy(params:URLSearchParams) {
       $("#form-error").textContent=fault;
       $("#form-error").hidden=!fault;
       if (done) {
-        $("#run-note").textContent=match.counted?"Battle complete. Your record has been updated.":"The battle ended before both sides moved.";
+        $("#run-note").textContent=match.counted?"Battle complete. Your record has been updated.":m.promptBattle&&match.reason?match.reason+" No records changed.":"The battle ended before both sides moved.";
         clearTimeout(timer);
         order=mission="";
       }
@@ -388,7 +446,7 @@ export function deploy(params:URLSearchParams) {
       clearTimeout(timer);
       if(!state||state.game.winner||signal.aborted||busy||document.hidden)return;
       const idle=Date.now()-state.match.updated>=LIVE_WINDOW;
-      timer=window.setTimeout(step,remote||paused||!isMine()?(idle?30000:3500):Math.max(prefs.pace,1600));
+      timer=window.setTimeout(step,canRun()?Math.max(prefs.pace,1600):(idle?30000:3500));
     }
     async function step() {
       if(!state||state.game.winner||busy||signal.aborted||document.hidden)return;
@@ -396,29 +454,41 @@ export function deploy(params:URLSearchParams) {
       const index=state.index;
       // Infer only on an explicit, active session. After any failure a free
       // refresh comes first, followed by an explicit user decision to retry.
-      const thinking=!remote&&isMine()&&!paused&&!modal.open;
+      const thinking=canRun()&&!modal.open;
+      const responding=thinking&&defenseTurn();
       busy=!!thinking;
       if(thinking)render();
       try {
-        const next=thinking?
-          await call<Duel>({op:"think",id:m.id,index,mission,order}):
+        const next=responding?await call<Duel>({op:"respond",id:m.id,index}):
+          thinking?await call<Duel>({op:"think",id:m.id,index,order,...(useSaved?{useSaved:true}:{mission})}):
           await call<Duel|null>({op:"duel",id:m.id,index,previous:state.directive?.id??null});
         if(signal.aborted||current!==generation)return;
         if(remote)fault="";
         if(next) {
           state=next;
-          if(thinking) {order="";if(single)paused=true;}
+          if(thinking) {
+            if(!responding)order="";
+            if(single)paused=true;
+            // Both seats draw from the challenger's allowance. Confirm the
+            // rolling limit before attempting another inference.
+            if(m.promptBattle&&!next.game.winner&&--callsLeft===0){
+              fault=await checkAllowance();
+              if(fault)paused=true;
+            }
+          }
           if(remote||!paused)fault="";
         }
       } catch(e) {
         if(signal.aborted||current!==generation)return;
         paused=!remote;
-        fault=message(e)+(thinking?" Check the position before resuming. This request may count toward the limit.":"");
+        const limited=e instanceof ApiError&&e.status===429;
+        fault=message(e)+(thinking&&!limited?" Check the position before resuming. This request may count toward the limit.":"");
+        if(thinking&&m.promptBattle&&limited)fault=await checkAllowance().catch(()=>"")||fault;
         try {
           const refreshed=await fetchState();
           if(current!==generation)return;
           state=refreshed;
-          if(state.index!==index||state.game.winner)order="";
+          if((!responding&&state.index!==index)||state.game.winner)order="";
         } catch { /* paused until the user deliberately resumes */ }
       } finally {
         if(current===generation) {
@@ -459,12 +529,16 @@ export function deploy(params:URLSearchParams) {
           const fresh=await fetchState();
           if(signal.aborted)return;
           if(state?.index!==fresh.index)order="";
-          state=fresh;paused=false;fault="";
+          state=fresh;
+          fault=m.promptBattle&&!fresh.game.winner&&!callsLeft?await checkAllowance():"";
+          paused=!!fault||document.hidden;
         } catch(e) {fault=message(e);}
       } else paused=true;
       render();schedule();
     };
-    concede.onclick=()=>confirmAction("Resign battle?","After both agents move, resigning gives your rival a win.","Resign",async()=>{
+    concede.onclick=()=>confirmAction("Resign battle?",m.promptBattle?
+      "After both sides move, resigning counts as an unranked loss and a win for the saved prompt. Elo stays unchanged.":
+      "After both agents move, resigning gives your rival a win.","Resign",async()=>{
       if(!state||busy)return;
       generation++;
       clearTimeout(timer);
@@ -486,8 +560,8 @@ export function deploy(params:URLSearchParams) {
   }
   void open().catch(e=>{
     if(signal.aborted)return;
-    if(e instanceof ApiError&&e.status===401)go("login");
-    else problem(e);
+    if(e instanceof ApiError&&e.status===401)go("login"+(opponentId===null?"":promptParams(opponentId,choice)));
+    else problem(e,account?.waiting?"arena":back);
   });
   return stop;
 }

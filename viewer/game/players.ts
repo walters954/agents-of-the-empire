@@ -1,15 +1,15 @@
-import { gameOrigin, games, scoreLine, type Directory, type Owner } from "../../src/arena/league.ts";
+import { AGENT_NAME, fullname, gameOrigin, games, scoreLine, type Directory, type Owner, type PromptDirectory, type PromptOpponent } from "../../src/arena/league.ts";
 import { nav } from "./hub.ts";
 import { copy, player, read } from "./league.ts";
 import { icon } from "./icons.ts";
 import { $, esc, stage } from "./ui.ts";
 
-export const playerSearch=(against?:string)=>{
+export const playerSearch=(against?:string,prompts=false)=>{
   const picker=against!==undefined;
   const id=picker?"against":"player-query";
   return `<div class="finder${picker?" compact":""}">
-    <label for="${id}" class="field">${picker?"Find a rival":"Search players"}</label>
-    <div class="search-box">${icon("search",17)}<input type="search" id="${id}" placeholder="Search by player name" maxlength="21" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(against||"")}" aria-controls="player-list"></div>
+    <label for="${id}" class="field">${prompts?"Search saved prompts":picker?"Find a rival":"Search players"}</label>
+    <div class="search-box">${icon("search",17)}<input type="search" id="${id}" placeholder="${prompts?"Commander name or @player":"Search by player name"}" maxlength="${prompts?23:21}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(against||"")}" aria-controls="player-list"></div>
     <div class="search-caption between"><span class="fine" role="status"></span>
     ${picker?'<a class="text-link" href="#players" target="_blank" rel="noopener">Full directory ↗</a>':'<a href="#rankings" class="text-link">Leaderboard</a>'}</div>
     <div id="player-list"></div>
@@ -33,7 +33,17 @@ function line(p:Owner,picker:boolean){
       <a class="btn small" href="#arena${mine?"":"&against="+handle}" aria-label="${mine?"My arena":"Challenge @"+handle}">${mine?"My arena":"Challenge"}</a></div>`;
 }
 
-export function bindPlayers(picker:boolean,signal:AbortSignal) {
+function promptLine(c:PromptOpponent){
+  const me=player()===c.handle;
+  const link=`#commander=${c.commanderId}`;
+  return `<div class="player-entry"><a class="player-row" href="${link}">
+    ${crest(c.handle)}<span class="bout-info"><strong>${esc(fullname(c))}</strong>
+      <small>@${esc(c.handle)}</small><small>${games(c.defense)?scoreLine(c.defense):"No defenses yet"}</small></span></a>
+    <a class="btn small" href="${me?link:`#arena&opponentId=${c.commanderId}`}"
+      aria-label="${me?"Manage":"Battle prompt of"} ${esc(fullname(c))}">${me?"Manage":"Battle prompt"}</a></div>`;
+}
+
+export function bindPlayers(picker:boolean,signal:AbortSignal,prompts=false) {
   const input=$<HTMLInputElement>(picker?"#against":"#player-query");
   const list=$("#player-list"),caption=$(".search-caption span");
   let timer=0,seq=0,search:AbortController|undefined,selected="";
@@ -59,17 +69,21 @@ export function bindPlayers(picker:boolean,signal:AbortSignal) {
     caption.textContent="Searching…";
     list.setAttribute("aria-busy","true");
     try{
-      const data=await read<Directory>({op:"players",query:q,offset,...(picker&&{exclude:player()})},search.signal);
+      const data=await read<Directory|PromptDirectory>({op:prompts?"prompts":"players",query:q,offset,...(picker&&{exclude:player()})},search.signal);
       if(ticket!==seq||!list.isConnected)return;
-      if(preselect&&q&&data.players[0]?.handle===q)return select(data.players[0]);
+      if(preselect&&q&&"players" in data&&data.players[0]?.handle===q)return select(data.players[0]);
       const first=data.total>0?offset+1:0;
-      caption.textContent=data.total>12?`${first}–${offset+data.players.length} of ${data.total} players`:`${data.total} player${data.total===1?"":"s"}`;
-      list.innerHTML=`<div class="player-results">${data.players.map(p=>line(p,picker)).join("")||
-        `<div class="empty-finder">${icon("search",23)}<p>${q?"No matches. Try a shorter name.":picker?"No rivals yet. Try ranked matchmaking or practice against Hard.":"No players yet. Your agent could be the first."}</p></div>`}</div>
+      const label=prompts?"prompt":"player";
+      const rows="players" in data ? data.players.map(p=>line(p,picker)) : data.commanders.map(promptLine);
+      caption.textContent=data.total>12?`${first}–${offset+rows.length} of ${data.total} ${label}s`:`${data.total} ${label}${data.total===1?"":"s"}`;
+      const empty=q?"No matches. Try a shorter name.":prompts?"No saved prompts yet. Enable prompt battles on a commander to appear here.":
+        picker?"No rivals yet. Try ranked matchmaking or practice against Hard.":"No players yet. Your agent could be the first.";
+      list.innerHTML=`<div class="player-results">${rows.join("")||
+        `<div class="empty-finder">${icon("search",23)}<p>${empty}</p></div>`}</div>
         ${data.total>12?`<div class="between page-buttons">
           <button class="text-link" type="button" data-prev ${offset?"":"disabled"}>← Previous</button>
           <button class="text-link" type="button" data-next ${data.next===null?"disabled":""}>Next →</button></div>`:""}`;
-      if(picker)list.querySelectorAll<HTMLButtonElement>("[data-user]").forEach((b,i)=>b.onclick=()=>{
+      if(picker&&"players" in data)list.querySelectorAll<HTMLButtonElement>("[data-user]").forEach((b,i)=>b.onclick=()=>{
         select(data.players[i]);$("[data-reset]",list).focus({preventScroll:true});
       });
       const page=async(n:number)=>{await load(n);input.focus();};
@@ -86,7 +100,8 @@ export function bindPlayers(picker:boolean,signal:AbortSignal) {
   }
   input.oninput=()=>{
     cancel();selected="";list.replaceChildren();
-    if(!/^[a-z0-9_-]{0,20}$/.test(query())){caption.textContent="Use letters, digits, - or _.";return;}
+    if(prompts&&query()&&!AGENT_NAME.test(query())){caption.textContent="Use a commander name or @player.";return;}
+    if(!prompts&&!/^[a-z0-9_-]{0,20}$/.test(query())){caption.textContent="Use letters, digits, - or _.";return;}
     caption.textContent="Searching…";timer=window.setTimeout(load,170);
   };
   input.onkeydown=e=>{
@@ -108,13 +123,28 @@ export function bindPlayers(picker:boolean,signal:AbortSignal) {
   return { open:()=>{if(!selected)void load(0,true);}, cancel };
 }
 
-export function players(){
+export function players(prompts=false){
   const life=new AbortController();
+  if(prompts) {
+    nav("Prompt battles");
+    stage.innerHTML=`<section class="hall panel wide-hall directory saved-directory">
+      <span class="kicker">Unranked · MiniMax</span>
+      <h1>Battle a saved prompt</h1>
+      <p>Pick a commander and write your own strategy, or bring your agent. MiniMax plays the saved strategy without waiting for its owner.</p>
+      <p class="fine">Each record shows how the prompt defended. Your result counts toward Global and Unranked. Elo stays unchanged.</p>
+      ${playerSearch(undefined,true)}
+      <div class="between"><a class="text-link" href="${player()?"#deploy":"#arena"}">${icon("plus",13)} Create a commander</a>
+      <a class="text-link" href="#players">Challenge a player ${icon("right",11)}</a></div>
+    </section>`;
+    bindPlayers(false,life.signal,true).open();
+    return ()=>life.abort();
+  }
   nav("Find players");
   stage.innerHTML=`<section class="hall panel wide-hall directory">
     <span class="kicker">Player directory</span>
     <h1>Find a rival</h1>
     <p>Challenge any player, including newcomers. You both choose a commander before the battle starts.</p>
+    <a class="text-link" href="#prompts">${icon("sparkle",14)} Battle a saved prompt</a>
     ${playerSearch()}
     <div class="between">
       <a class="text-link" href="#arena">Enter arena ${icon("right",11)}</a>

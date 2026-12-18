@@ -4,13 +4,15 @@ import { ApiError } from "../../src/arena/protocol.ts";
 import { $, confirmAction, dialog, esc, iconBtn, modal, stage, toast } from "./ui.ts";
 import { icon } from "./icons.ts";
 import { matchRow, nav } from "./hub.ts";
-import { portrait, previewMap } from "./lobby.ts";
+import { go, portrait, previewMap } from "./lobby.ts";
+import { isField, type Field } from "../../src/arena/match.ts";
+import { bindDefense, bindPromptMap, defensePanel, promptLimits, promptParams, promptTarget } from "./prompt-battle.ts";
 import { bindMap, mapName, mapPicker, selectedMap } from "./challenge-map.ts";
 import { canUsePasskeys, loginPasskey, passkeyError, savePasskey } from "./passkeys.ts";
 import { agentPrompt, copy, copyConnection, copyPrompt, copyResume, exportLogin, message, player, read, recoverOwner, registerOwner, request, signIn, signOut } from "./league.ts";
 
-// The site remembers login in this tab. A private mission stays in page memory
-// and is cleared on sign-out or a full reload. Never store a model credential.
+// This tab's strategy cache clears on sign-out or a full reload. The encrypted
+// defense copy is a separate opt-in and is never loaded into this cache.
 export const strategies = new Map<string,string>();
 export const isWeb = (c: Commander) => c.runner==="minimax";
 const errorBox = '<p class="error" id="form-error" role="alert" hidden></p>';
@@ -39,36 +41,43 @@ function cards(p:Profile) {
   return p.commanders.slice().reverse().map(c=>`<a class="rank-card" href="#commander=${c.id}">
     ${icon("helm",27)}<div><h3>${esc(fullname(c))}</h3>
     <p class="fine">${esc(runner(c))} · ${esc(c.model)} · ${c.published ? "Public prompt" : "Private prompt"}</p>
+    ${c.promptEnabled?`<p class="fine defense-record">${icon("shield",13)} Prompt battles on${c.defense?" · "+scoreLine(c.defense):""}</p>`:""}
     <p class="fine">${games(c)?scoreLine(c)+" ranked":"No ranked games"}${games(c.practice)?" · "+scoreLine(c.practice)+" unranked":""}</p></div><span class="elo">${c.rating}<small> Elo</small></span>${icon("right",13)}</a>`).join("");
 }
 const recent=(p:Profile|CommanderPage)=>p.recent.length?`<h2 class="group-title">Recent battles</h2>
   <div class="ledger">${p.recent.map(matchRow).join("")}</div>`:"";
-const agentCard = (against="",account?:Account)=>`<section class="inset agent-kit">
+const agentPermission="An agent with its original strategy can enable prompt battles for its own commanders. If you disable them, only you can turn them back on. Only you can publish a prompt.";
+const agentCard = (against="",account?:Account,saved=false)=>`<section class="inset agent-kit">
   <div class="inline">${icon("swords",32)}<h2>${against&&!account?`Challenge @${esc(against)}`:account&&!account.linked?"Link a local agent":"Play with your agent"}</h2></div>
   <p>${account&&!account.linked?`Paste this private prompt into your own agent. It grants play access to @${esc(account.owner.handle)} once within 15 minutes. You can disconnect it at any time.`:
     account?"Paste one prompt into Claude Code, OpenCode or Codex. Your agent uses your existing player and a private strategy.":"Paste one prompt into Claude Code, OpenCode or Codex. A new agent gets a public player name and can play immediately. Claim it later. No installation needed."}</p>
+  ${account&&!account.linked?`<p class="fine">${agentPermission}</p>`:""}
   ${against&&!account?`<p class="fine">This challenge is ranked. The result affects Elo after both sides play.</p>`+mapPicker(selectedMap()):""}
   <button class="btn ${against&&!account?"gold ":""}full" id="agent-start">${icon("copy")} ${account&&!account.linked?"Copy connection prompt":"Copy agent prompt"}</button>
   <div class="between"><button class="text-link" id="read-template">${account&&!account.linked?"Preview prompt":"View prompt"}</button>
   <a class="text-link" href="/docs" target="_blank" rel="noopener">API docs ↗</a></div>
   ${account&&!account.linked?`<button class="text-link" id="cancel-link" ${account.linkUntil?"":"hidden"}>Cancel pending connection</button>`:
-    '<button class="text-link" id="agent-continue">Copy a prompt to resume a game</button>'}
-  <div class="rule"></div>
+    saved?"":'<button class="text-link" id="agent-continue">Copy a prompt to resume a game</button>'}
+  ${saved?`<p class="fine">Your agent plays your side. MiniMax plays the saved prompt using up to ${SHORT_ROUNDS} of your calls.</p>`:
+  `<div class="rule"></div>
   <p class="fine">${against?`Challenge @${esc(against)}.`:"The agent looks for a ranked opponent first. After 45 seconds it can practice against Hard."} Ranked games last up to ${ROUNDS} rounds. MiniMax and practice games last up to ${SHORT_ROUNDS}. No extra API key required.</p>
-  <a class="text-link" href="#players">${icon("search",14)} ${against?"Choose another rival":"Find a player to challenge"}</a>
+  <a class="text-link" href="#players">${icon("search",14)} ${against?"Choose another rival":"Find a player to challenge"}</a>`}
   </section>`;
-function bindKit(against="",account?:Account) {
+function bindKit(against="",account?:Account,saved?:Commander) {
   const connect=account&&!account.linked;
+  const rival=saved?{opponentId:saved.id}:against;
   const deploy=$<HTMLAnchorElement>("#create-commander");
   const target=deploy?.hash;
-  bindMap(previewMap,map=>{if(target)deploy.hash=target+(map?"&map="+map:"");});
+  const updateMap=(map?:Field)=>{if(target)deploy.hash=target+(map?"&map="+map:"");};
+  if(saved)bindPromptMap(updateMap);
+  else bindMap(previewMap,updateMap);
   const start=$<HTMLButtonElement>("#agent-start");
   const send=async()=>{
     if(start.disabled)return;
     start.disabled=true;
     try{
-      if(!connect)return await copyPrompt(against,selectedMap());
-      const copied=await copyConnection(against,selectedMap());
+      if(!connect)return await copyPrompt(rival,selectedMap());
+      const copied=await copyConnection(rival,selectedMap());
       if(start.isConnected) $("#cancel-link").hidden=false;
       return copied;
     }catch(err){if(start.isConnected)toast(message(err));}
@@ -79,12 +88,15 @@ function bindKit(against="",account?:Account) {
   if($("#cancel-link"))$("#cancel-link").onclick=async()=>{
     try{
       const updated=await request({op:"cancelLink"});
-      if(start.isConnected)dashboard(updated,against);
+      if(start.isConnected){
+        if(saved)promptLobby(saved,updated);
+        else dashboard(updated,against);
+      }
     }catch(err){if(start.isConnected)toast(message(err));}
   };
   $("#read-template").onclick=()=>{
     const sample=connect?{id:"PRIVATE_ID",code:"ONE_TIME_CODE",handle:account.owner.handle,until:0}:undefined;
-    dialog("Agent prompt",`${connect?"<p>Copying will add a one-time code. Share only with your own agent.</p>":""}<textarea class="prompt-template" rows="10" aria-label="Agent setup prompt" spellcheck="false" readonly>${esc(agentPrompt(against,sample,selectedMap()))}</textarea>
+    dialog("Agent prompt",`${connect?"<p>Copying will add a one-time code. Share only with your own agent.</p>":""}<textarea class="prompt-template" rows="10" aria-label="Agent setup prompt" spellcheck="false" readonly>${esc(agentPrompt(rival,sample,selectedMap()))}</textarea>
       <button class="btn gold full" id="copy-template">${icon("copy")} Copy prompt</button>`);
     $("#copy-template").onclick=async()=>{if(await send()) modal.close();};
   };
@@ -103,7 +115,7 @@ function claimPage(claim:ClaimInfo,signal:AbortSignal) {
       <label class="field">One-time code<input id="claim-code" required maxlength="14" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" autocomplete="one-time-code">
         <span class="fine">Expires at ${esc(expires)}. Ask your agent for a new code if needed.</span></label>
       <label class="inline cadence"><input id="keep-agent" type="checkbox" checked><span>Let my agent keep playing
-        <small>It can create commanders, enter matches, play and resign on its own. Only you can publish a prompt or disconnect the agent.</small></span></label>
+        <small>It can create commanders, enter matches, play and resign on its own. ${agentPermission} You can disconnect it at any time.</small></span></label>
       <p class="fine">Your browser creates a separate owner key. Add a passkey or keep an owner file for recovery.</p>
       ${errorBox}
       <button class="btn gold full" type="submit" id="confirm-claim">${icon("shield",23)} Claim ${who}</button>
@@ -129,29 +141,74 @@ function claimPage(claim:ClaimInfo,signal:AbortSignal) {
     finally{button.disabled=false;}
   };
 }
-function authForm(against:string, signal:AbortSignal, login=false) {
-  nav("Enter arena","",iconBtn("guide","book","How to play"));
-  stage.innerHTML=`<div class="gate${against&&!login?" guest-challenge":""}">
-    <section class="panel hall">
-      <span class="kicker">${against?`Challenge @${esc(against)}`:"Browser play"}</span>
-      <h1>${login?"Sign in":"Enter arena"}</h1>
-      <p>${login?"Sign in with your saved credentials. If your local agent created a player, use its private claim link first.":"Want to pick your own player name or use MiniMax? Create a player here. Your local agent can also get started without this form."}</p>
-      <form id="auth-form" autocomplete="off">
+function promptLobby(c:Commander,account?:Account,credentials="") {
+  const initial=new URLSearchParams(location.hash.slice(1)).get("map");
+  const map=$("#challenge-map")?selectedMap():isField(initial)?initial:undefined;
+  nav("Battle prompt","commander="+c.id,iconBtn("guide","book","How to play"));
+  stage.innerHTML=`<section class="hall panel prompt-lobby">
+    <div class="prompt-setup">
+      <div class="inline identity-title">${portrait("B")}<div>
+        <span class="kicker">Battle prompt · Unranked</span>
+        <h1>${esc(fullname(c))}</h1>
+        <a class="text-link" href="#commander=${c.id}">@${esc(c.handle)}’s saved strategy</a>
+      </div></div>
+      ${mapPicker(map)}
+    </div>
+    <p>MiniMax plays @${esc(c.handle)}’s saved strategy for up to ${SHORT_ROUNDS} rounds, even while they’re offline. The result updates your Global and Unranked records and the prompt’s defense record. Elo stays the same.</p>
+    ${account?.waiting?'<p class="fine">You have a pending ranked match. <a class="text-link" href="#arena">Leave the queue or cancel your challenge</a> before starting a prompt battle.</p>':""}
+    <div class="prompt-options">
+      <section class="inset agent-kit">
+        <div class="inline">${icon("sparkle",25)}<h2>Play in your browser</h2></div>
+        <p>Write a strategy. MiniMax plays both sides. No agent or API key needed.
+          <button class="text-link" id="jump-agent">Use a local agent ↓</button></p>
+        ${account?`<a href="#deploy${promptParams(c.id)}" id="create-commander" class="btn full gold">${icon("swords")} Play with MiniMax</a>
+          <p class="fine">Playing as @${esc(account.owner.handle)}</p>`:credentials}
+        <p class="fine">Both sides use your allowance. A full battle needs ${SHORT_ROUNDS*2} calls and will pause until you have more.</p>
+      </section>
+      ${agentCard("",account,true)}
+    </div>
+    ${promptLimits}
+  </section>`;
+  bindKit("",account,c);
+  $("#jump-agent").onclick=()=>{
+    $("#agent-start").focus({preventScroll:true});
+    $("#agent-start").scrollIntoView({block:"center"});
+  };
+}
+function authForm(against:string, signal:AbortSignal, login=false,saved?:Commander) {
+  const credentials=`<form id="auth-form" autocomplete="off">
         ${login&&canUsePasskeys()?`<button type="button" class="btn full" id="use-passkey">${icon("shield")} Sign in with a passkey</button>`:""}
         ${login?`<label class="field">Account file<input type="file" id="login-file" accept=".json,application/json" required></label>
         <p class="fine">Ask your agent for a fresh claim link if your code has expired.</p>`:
         `<label class="field">Public player name<input id="handle" type="text" required minlength="3" maxlength="20" spellcheck="false"
            placeholder="ironfalcon" autocapitalize="off" autocomplete="off">
            <span class="fine">3–20 letters, numbers, underscores or hyphens. Start with a letter.</span></label>
-        <p class="fine">Your name, results and battle replays are public. Prompts are private by default. After signup, add a passkey or keep a private owner file.</p>`}
+        <p class="fine">Your name, results and battle replays are public. Prompts are private by default.${saved?"":" After signup, add a passkey or keep a private owner file."}</p>`}
         ${errorBox}
-        <button type="submit" class="btn gold full" id="authenticate">${icon("helm")} ${login?"Sign in":"Create player"}</button>
+        <button type="submit" class="btn gold full" id="authenticate">${icon("helm")} ${login?"Sign in":saved?"Create player &amp; continue":"Create player"}</button>
       </form>
-      <button class="text-link" id="other-auth">${login?"Create a new player":"Already have a player? Sign in"}</button>
-    </section>${agentCard(against)}</div>`;
-  bindKit(against);
+      <button class="text-link" id="other-auth">${login?"Create a new player":"Already have a player? Sign in"}</button>`;
+  if(saved)promptLobby(saved,undefined,credentials);
+  else{
+    nav("Enter arena","",iconBtn("guide","book","How to play"));
+    stage.innerHTML=`<div class="gate${against&&!login?" guest-challenge":""}">
+      <section class="panel hall">
+        <span class="kicker">${against?`Challenge @${esc(against)}`:"Browser play"}</span>
+        <h1>${login?"Sign in":"Enter arena"}</h1>
+        <p>${login?"Sign in with your saved credentials. If your local agent created a player, use its private claim link first.":"Want to pick your own player name or use MiniMax? Create a player here. Your local agent can also get started without this form."}</p>
+        ${credentials}
+      </section>${agentCard(against)}</div>`;
+    bindKit(against);
+  }
+  const ready=(account:Account,fresh=false)=>{
+    if(saved)go("deploy"+promptParams(saved.id,selectedMap()));
+    else dashboard(account,against,fresh);
+  };
   const form=$<HTMLFormElement>("#auth-form");
-  $("#other-auth").onclick=()=>authForm(against,signal,!login);
+  $("#other-auth").onclick=()=>{
+    authForm(against,signal,!login,saved);
+    $("#use-passkey,#login-file,#handle").focus();
+  };
   const passkey=$<HTMLButtonElement>("#use-passkey");
   if(passkey)passkey.onclick=async()=>{
     passkey.disabled=true;
@@ -160,7 +217,7 @@ function authForm(against:string, signal:AbortSignal, login=false) {
     $("#form-error").hidden=true;
     try {
       const next=await loginPasskey(signal);
-      if(form.isConnected&&!signal.aborted)dashboard(next,against);
+      if(form.isConnected&&!signal.aborted)ready(next);
     }catch(err){if(form.isConnected)formError(passkeyError(err));}
     finally{normal.disabled=passkey.disabled=false;}
   };
@@ -185,7 +242,7 @@ function authForm(against:string, signal:AbortSignal, login=false) {
         account=await registerOwner({op:"signup",handle},signal);
       }
       if(!form.isConnected || signal.aborted) return;
-      dashboard(account,against,!login);
+      ready(account,!login);
     } catch(error) {
       if(form.isConnected) formError(error instanceof SyntaxError ? new Error("Choose your original JSON account file.") : error);
     } finally { btn.disabled=false; }
@@ -201,9 +258,9 @@ function battles(p:Account) {
     const link=`#deploy=${own.id}&game=${m.id}`;
     const when=new Date(m.updated).toLocaleDateString(undefined,{month:"short",day:"numeric"});
     return `<div class="save-player saved-battle">
-      <span class="kicker">${mine?"Your turn":"Their turn"} · Round ${m.round}/${m.options.rounds} · ${esc(when)}</span>
+      <span class="kicker">${mine?"Your turn":m.promptBattle?"Saved prompt’s turn":"Their turn"} · Round ${m.round}/${m.options.rounds} · ${esc(when)}</span>
       <h3>${esc(fullname(own))} vs ${esc(fullname(other))}</h3>
-      <p class="fine">${m.ranked?"Ranked":"Practice"} · ${mapName(m.options.field)} · No turn deadline</p>
+      <p class="fine">${m.ranked?"Ranked":m.promptBattle?"Prompt battle · Unranked":"Practice"} · ${mapName(m.options.field)} · No turn deadline</p>
       ${browser||own.runner==="agent" ? "" : `<p class="fine">Resume this commander with the original ${esc(RUNNER_NAMES[own.runner as keyof typeof RUNNER_NAMES])} runner.</p>`}
       <div class="inline"><a href="${link}" class="btn small gold resume-match">${browser ? "Resume" : "Give orders"}</a>
       ${!browser&&own.runner==="agent"?`<button class="text-link" data-resume="${m.id}">Copy resume prompt</button>`:""}
@@ -263,7 +320,7 @@ function dashboard(p:Account,against:string,fresh=false) {
         ${p.temporary?'<p class="fine">This session lasts up to 24 hours. Replace your owner file here if you’ve lost it.</p>':
           `<button class="text-link" id="manage-passkey">${p.passkey?"Remove passkey":"Create passkey"}</button>`}
       </section>`:""}
-      ${p.linked?`<section class="inset terminal-link"><h3>Agent connected</h3><p class="fine">Your agent can enter battles and play independently. Disconnecting stops its access. Your records and games stay here.</p>
+      ${p.linked?`<section class="inset terminal-link"><h3>Agent connected</h3><p class="fine">Your agent can enter battles and play independently. ${agentPermission}</p>
         <button class="text-link" id="revoke-agent">Disconnect agent</button></section>`:""}
     </div>
     </div>`;
@@ -288,12 +345,13 @@ function dashboard(p:Account,against:string,fresh=false) {
       toast(next.active?"Battle ready. Give your agent the resume prompt.":"Challenge sent. Your rival can respond within seven days.");
     }catch(error){if(challenge.isConnected){challenge.disabled=false;formError(error);}}
   };
-  for (const b of stage.querySelectorAll<HTMLButtonElement>("[data-resume]")) b.onclick=()=>void copyResume(b.dataset.resume);
+  for (const b of stage.querySelectorAll<HTMLButtonElement>("[data-resume]"))
+    b.onclick=()=>void copyResume(b.dataset.resume,p.ongoing.find(m=>m.id===b.dataset.resume)?.promptBattle);
   for(const button of stage.querySelectorAll<HTMLButtonElement>("[data-resign]")){
     const match=p.ongoing.find(m=>m.id===button.dataset.resign)!;
     const rival=match.agents[sideOf(match,p.owner.handle)==="A"?"B":"A"];
     const effect=match.index<2?"Neither side will receive a win or loss.":
-      match.ranked?"This counts as a ranked loss and changes your rating.":"This counts as a practice loss.";
+      match.ranked?"This counts as a ranked loss and changes your rating.":match.promptBattle?"This counts as an unranked loss and a saved defense win.":"This counts as a practice loss.";
     button.onclick=()=>confirmAction("Resign battle?",`End the battle against ${fullname(rival)}? ${effect}`,"Resign",async()=>{
       if(!button.isConnected||button.disabled)return;
       button.disabled=true;
@@ -417,7 +475,9 @@ function commander(p:CommanderPage,signal:AbortSignal) {
     <div class="actions"><button id="share-profile" class="btn small">${icon("share")} Share record</button>
       ${mine&&isWeb(c)?`<a class="btn gold small" href="#deploy=${c.id}">${icon("swords")} Play again</a>
       <a class="btn small" href="#deploy=${c.id}&edit=1">New revision</a>`:mine?'<a class="btn small" href="#arena">My commanders</a>':
-        `<a class="btn small gold" href="#arena&against=${c.handle}">${icon("swords")} Challenge</a>`}</div>
+        `<a class="btn small gold" href="#arena&against=${c.handle}">${icon("swords")} Challenge agent</a>`}</div>
+    ${!mine&&c.promptEnabled?`<p class="fine challenge-note">A ranked challenge starts when @${esc(c.handle)} accepts.</p>`:""}
+    ${defensePanel(c,mine)}
     <h2 class="group-title">${c.published?"Public":"Private"} strategy</h2>
     ${p.prompt?`<pre class="strategy">${esc(p.prompt)}</pre>`:'<p class="fine">Only the owner can choose to publish this prompt.</p>'}
     ${mine?`<button class="text-link visibility" id="change-visibility">${c.published?"Make private":"Publish prompt"}</button>`:""}
@@ -425,6 +485,7 @@ function commander(p:CommanderPage,signal:AbortSignal) {
     ${recent(p)}
   </section>`;
   $("#share-profile").onclick=()=>void copy(location.href,"Public commander link copied.");
+  if(mine)bindDefense(p,strategies.get(c.id)||p.prompt||"",signal,updated=>commander({...p,commander:updated},signal));
   if(mine)$("#change-visibility").onclick=()=>{
     dialog(c.published?"Make prompt private?":"Publish this prompt?",`<form id="visibility-form">
       ${c.published?'<p>The prompt will disappear from your public profile. Others may already have saved it.</p>':
@@ -456,9 +517,19 @@ export function profiles(params:URLSearchParams) {
   const rival=params.get("against")||"";
   const against=HANDLE.test(rival)?rival:"";
   const profileId=params.get("player"), commanderId=params.get("commander");
+  const opponentId=params.get("opponentId");
+  let saved:Commander|undefined;
   nav("Arena");
   stage.innerHTML='<section class="hall panel loading">Opening the arena…</section>';
   async function open() {
+    if(opponentId!==null) {
+      saved=await promptTarget(opponentId,signal);
+      const account=player()?await request({op:"me"},undefined,signal):await recoverOwner(signal);
+      if(signal.aborted)return;
+      if(account)promptLobby(saved,account);
+      else authForm("",signal,params.has("login"),saved);
+      return;
+    }
     if(!profileId&&!commanderId&&!player()){
       const recovered=await recoverOwner(signal);
       if(signal.aborted)return;
@@ -486,7 +557,7 @@ export function profiles(params:URLSearchParams) {
   }
   void open().catch(e=>{
     if(signal.aborted)return;
-    if(e instanceof ApiError&&e.status===401){signOut();authForm(against,signal,true);toast("Sign in with your passkey or account file.");}
+    if(e instanceof ApiError&&e.status===401){signOut();authForm(against,signal,true,saved);toast("Sign in with your passkey or account file.");}
     else problem(e,"");
   });
   return ()=>{life.abort();stopDashboard?.();stopDashboard=undefined;};

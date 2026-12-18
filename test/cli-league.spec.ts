@@ -13,8 +13,12 @@ import { newToken, post } from "../src/arena/protocol.ts";
 // instance, so a stale singleton cannot quietly pass a cold-start test.
 test("two offline CLI players can return, play by ID, copy an account and publish only the exact strategy",async({},info)=>{
   const folder=info.outputPath("league");
+  let defenseCalls=0;
   const server=createServer(async(req,res)=>{
-    const api=createLeague(new LocalFiles(folder));
+    const api=createLeague(new LocalFiles(folder),async()=>{
+      defenseCalls++;
+      return Response.json({choices:[{message:{content:'{"actions":[]}'}}]});
+    },Date.now,{key:"test",promptKey:"bf".repeat(32),checkPlan:async()=>{}});
     let data="";
     for await (const chunk of req) data+=chunk;
     const request=new Request("http://"+req.headers.host+req.url,{
@@ -112,6 +116,20 @@ test("two offline CLI players can return, play by ID, copy an account and publis
     expect(ordered.orderId).toBeTruthy();
     await run(a,["move","--once"],JSON.stringify(ordered));
     expect(await run(a,["observe","--id",match,"--once"])).not.toContain("protect the workers.");
+
+    await post({op:"defense",commanderId:commander,enabled:true,prompt:secret},owner,url+"/api/league");
+    const promptStart=await run(b,[...start,"--battle-prompt",commander,"--map","reach"]);
+    expect(promptStart).toContain("Unranked · MiniMax plays the saved prompt of Nightfall");
+    const opening=JSON.parse(promptStart.trim().split("\n").at(-1)!);
+    const response=["respond","--id",opening.id,"--index"];
+    expect(await run(b,["move"],JSON.stringify(opening))).toContain("--index 1");
+    expect(await run(b,["observe","--id",opening.id])).toContain("Saved prompt turn");
+    expect(defenseCalls).toBe(0);
+    expect(await run(b,[...response,"1"])).toContain("--index 2");
+    expect(await run(b,[...response,"1"],"",1)).toContain("current saved prompt turn");
+    expect(defenseCalls).toBe(1);
+    expect(await run(b,[...response,"2"])).toContain("Next turn JSON");
+    expect(defenseCalls).toBe(2);
   } finally {
     server.closeAllConnections();
     server.close();

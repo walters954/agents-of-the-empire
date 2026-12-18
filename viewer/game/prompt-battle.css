@@ -1,0 +1,62 @@
+/* Give the saved strategy its own space below the ranked challenge. */
+.profile .challenge-note { margin-top:10px; }
+.prompt-defense, .prompt-rival {
+  display:grid; gap:8px; border:1px solid #45697c; border-radius:7px; padding:15px 17px;
+  background:linear-gradient(130deg,#19334b,#101a34); overflow-wrap:anywhere;
+}
+.prompt-defense { margin-top:20px; }
+.defense-heading,.defense-heading h2,.save-defense { display:flex; align-items:center; gap:8px; }
+.defense-heading { justify-content:space-between; flex-wrap:wrap; gap:3px 12px; }
+.defense-heading h2,.prompt-rival h2 { font-size:28px; }
+.prompt-rival h2 { margin:5px 0; }
+.prompt-rival h2 a:hover { color:var(--gold); }
+.hall .defense-record,.prompt-defense .icon { color:var(--teal); }
+.defense-record { font-weight:650; }
+.prompt-defense .btn { margin-top:5px; justify-self:start; }
+.defense-actions { display:flex; align-items:center; gap:8px 18px; flex-wrap:wrap; }
+.defense-actions .text-link { font-size:14px; min-height:38px; }
+.defense-dialog .actions { gap:12px 18px; }
+.defense-dialog .btn { font-size:23px; }
+.save-defense { gap:14px; border-top:1px solid #425278; padding-top:15px; margin-top:4px; }
+.save-defense .btn { flex:none; }
+.prompt-lobby.hall { width:min(880px,100%); display:grid; gap:17px; grid-template-columns:minmax(0,1fr); }
+.prompt-setup,.prompt-rival:has(.challenge-map) {
+  display:grid; align-items:center; grid-template-columns:minmax(0,1.4fr) minmax(230px,1fr); gap:22px;
+}
+.prompt-setup { padding-bottom:16px; border-bottom:1px solid #455376; }
+.prompt-setup .identity-title { min-width:0; }
+.prompt-setup h1 { margin-top:5px; }
+.prompt-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:17px; }
+.prompt-options .agent-kit { gap:13px; padding:21px; align-content:start; grid-template-columns:minmax(0,1fr); }
+.prompt-options .agent-kit h2 { font-size:29px; }
+.prompt-options .inline { gap:10px; color:#ffdf97; }
+.prompt-options .btn { font-size:24px; }
+.prompt-lobby.hall #create-commander { margin-top:0; }
+.prompt-options .text-link, .prompt-limits summary { min-height:30px; font-size:14px; }
+.prompt-options .text-link { display:inline-flex; align-items:center; justify-self:start; text-align:left; }
+#jump-agent { display:none; }
+#use-saved { margin:0; }
+.prompt-options #auth-form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.prompt-options .field { min-width:0; }
+.prompt-limits summary { color:var(--gold); cursor:pointer; font-weight:650; padding:4px 0; }
+.prompt-limits summary:focus-visible { outline:2px solid #fff6a5; outline-offset:2px; }
+.prompt-limits p { margin-top:5px; }
+@media(max-width:750px) {
+  #jump-agent { display:flex; }
+  .prompt-options,.prompt-setup,.prompt-rival:has(.challenge-map) { grid-template-columns:minmax(0,1fr); gap:15px; }
+  .prompt-lobby.hall { width:min(545px,100%); padding:22px 18px; gap:13px; }
+  .prompt-options .agent-kit { padding:16px; }
+  .save-defense { flex-direction:column; align-items:stretch; gap:9px; }
+  .save-defense .fine { text-align:center; }
+}
+@media(max-width:430px) {
+  .prompt-setup .identity-title { gap:10px; }
+  .prompt-setup .kicker { font-size:11px; }
+  .prompt-options .btn,.save-defense .btn,.enlist:has(.prompt-rival) #enlist { font-size:21px; padding-inline:8px; }
+  .prompt-options .agent-kit h2 { font-size:26px; }
+  .prompt-options .agent-kit .between { flex-wrap:wrap; gap:4px 10px; }
+  .defense-dialog .actions { flex-direction:column-reverse; align-items:stretch; }
+  .defense-dialog .text-link { min-height:34px; }
+  .prompt-defense .btn { justify-self:stretch; }
+  .defense-actions { flex-direction:column; align-items:stretch; gap:4px; }
+}

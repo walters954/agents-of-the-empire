@@ -86,7 +86,7 @@ async function seed(db:PoolClient,data:Source){
   // Compare the stored fields, including existing logins and passkeys, in
   // memory. Neither source nor destination credential material goes to logs.
   for(const member of members){
-    const r=await selectRegistry(db,{handles:[member.owner.handle]});
+    const r=await selectRegistry(db,{handles:[member.owner.handle],withSavedPrompts:true});
     const current=r.members[0];
     for(const k of ["owner","tokenHash","agentHash","passkey","claim","pair","waiting","entries"] as const)
       if(!isDeepStrictEqual(current?.[k],member[k]))throw new Error("Migrated account verification failed.");
@@ -107,7 +107,7 @@ export async function migrate(pool:Pool,data?:Source,dryRun=false){
       if(data)await seed(db,data);
       await db.query("INSERT INTO empire.schema_versions(version,source_digest) VALUES(1,$1)",[data?checksum(data):null]);
     }
-    const upgrade=await db.query("INSERT INTO empire.schema_versions(version) VALUES(2) ON CONFLICT DO NOTHING");
+    const upgrade=await db.query("INSERT INTO empire.schema_versions(version) VALUES(2),(3) ON CONFLICT DO NOTHING");
     const counts=(await db.query(`SELECT (SELECT count(*)::int FROM empire.players) AS players,
       (SELECT count(*)::int FROM empire.commanders) AS commanders,
       (SELECT count(*)::int FROM empire.matches WHERE NOT finished) AS active,
@@ -115,7 +115,7 @@ export async function migrate(pool:Pool,data?:Source,dryRun=false){
       (SELECT count(*)::int FROM empire.tickets) AS tickets,
       (SELECT count(*)::int FROM empire.private_rooms) AS rooms`)).rows[0];
     await db.query(dryRun?"ROLLBACK":"COMMIT");
-    return {applied:!dryRun&&(!row.rowCount||!!upgrade.rowCount),dryRun,version:2,...counts};
+    return {applied:!dryRun&&(!row.rowCount||!!upgrade.rowCount),dryRun,version:3,...counts};
   }catch(error){
     await db.query("ROLLBACK").catch(()=>{});
     throw error;

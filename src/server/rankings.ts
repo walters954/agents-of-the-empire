@@ -5,17 +5,20 @@ import { ApiError } from "../arena/protocol.ts";
 import {
   ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, SHORT_ROUNDS, RUNNERS, START_RATING,
   games, globalRecord, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
-  type Leaderboard, type MatchSummary, type ModelStanding, type Owner, type Profile, type RecordLine, type Standing, type Standings, type Ticket,
+  type Leaderboard, type MatchSummary, type ModelStanding, type Owner, type Profile, type PromptDirectory, type PromptOpponent, type RecordLine, type Standing, type Standings, type Ticket,
 } from "../arena/league.ts";
 import { hash } from "./rooms.ts";
+import { sealPrompt } from "./prompts.ts";
 import type { Store } from "./store.ts";
 
 export interface Entry {
-  // A private strategy stays on the participant's machine. The digest
-  // identifies a revision and prevents substituting text when publishing.
+  // The digest alone identifies a revision by default. Publishing the text
+  // and saving an encrypted copy for MiniMax are separate, explicit choices.
   data: Commander;
   fingerprint: string;
   prompt?: string;
+  sealedPrompt?: string;
+  promptLocked?: true;
 }
 type Handoff = {id:string; digest:string; until:number; attempts:number};
 export interface Member {
@@ -75,14 +78,18 @@ export interface Lookup {
   match?:string;
   queueAt?:number;
   account?:boolean;
+  /** Defer reading encrypted text on profile, spectator and status requests. */
+  withSavedPrompts?:boolean;
 }
 export type Mutation<T> = (r:Registry)=>{result:T;save:boolean};
 function scope(digest:string,d:Message,now:number):Lookup{
   const against=handleOf(d.against).replace(/^@/,"");
   const handles=[handleOf(d.handle),against].filter(s=>HANDLE.test(s));
-  const open=["start","enter"].includes(String(d.op))&&!against&&d.mode!=="practice";
+  const pairing=d.op==="start" || d.op==="enter";
+  const open=pairing&&!against&&d.mode!=="practice"&&d.mode!=="prompt";
+  const commander=pairing&&d.mode==="prompt"&&typeof d.opponentId==="string"&&BATTLE_ID.test(d.opponentId)?d.opponentId:undefined;
   const otherDigest=d.op==="delegate"&&typeof d.key==="string"?hash(d.key):undefined;
-  return {digest,handles,account:true,otherDigest,queueAt:open?now:undefined};
+  return {digest,handles,account:true,otherDigest,commander,queueAt:open?now:undefined,withSavedPrompts:!!commander};
 }
 export async function registry(store: Store, query:Lookup={},write=false) {
   if(store.league)return {value:await store.league.readRegistry(query),etag:undefined};
@@ -136,7 +143,8 @@ export const publicOwner = (p:Owner):Owner => ({
 export function publicStandings({players, commanders, models}:Standings):Standings {
   return {
     players:players.map(publicOwner),
-    commanders:commanders.map(c=>({...publicOwner(c), ...identity(c), published:c.published})),
+    commanders:commanders.map(c=>({...publicOwner(c), ...identity(c), published:c.published,
+      ...(c.promptEnabled && {promptEnabled:true}), ...(c.defense && {defense:record(c.defense)})})),
     models,
   };
 }
@@ -214,6 +222,28 @@ export function directory(r: Registry, d: Message): Directory {
   const players=matches.slice(offset,offset+12);
   return {players,total:matches.length,next:offset+12<matches.length?offset+12:null};
 }
+// Opted-in newcomers should be discoverable before their first real game.
+export const promptPageSize=12;
+export function promptQuery(d:Message) {
+  const q=handleOf(d.query).replace(/^@/,"");
+  const offset=d.offset??0;
+  if((d.query!==undefined && typeof d.query!=="string") || (q && !AGENT_NAME.test(q)) ||
+     typeof offset!=="number" || !Number.isSafeInteger(offset) || offset<0)
+    throw new ApiError(400,"Search by commander name or player handle.");
+  return {q,offset};
+}
+export const publicPrompt=({id,name,revision,handle,defense}:Commander):PromptOpponent=>({
+  commanderId:id,name,revision,handle,defense:defense?record(defense):empty(),
+});
+function prompts(r:Registry,d:Message):PromptDirectory {
+  const {q,offset}=promptQuery(d);
+  const rows=r.members.flatMap(m=>m.entries).filter(e=>e.data.promptEnabled && e.sealedPrompt &&
+    (e.data.name.toLowerCase().includes(q)||e.data.handle.includes(q))).map(e=>publicPrompt(e.data));
+  rows.sort((a,b)=>b.defense.wins-a.defense.wins || (a.commanderId<b.commanderId?-1:1));
+  const end=offset+promptPageSize;
+  return {commanders:rows.slice(offset,end),total:rows.length,next:end<rows.length?end:null};
+}
+
 export function findMember(r: Registry, handle: unknown) {
   const name = handleOf(handle);
   const m = r.members.find(m => m.owner.handle === name);
@@ -224,6 +254,39 @@ export function findEntry(m: Member, key: unknown): Entry {
   const e = m.entries.find(entry => entry.data.id === key);
   if (!e) throw missing();
   return e;
+}
+
+// A runner needs both a current credential and the exact strategy. If the
+// owner opts out, even a still-linked runner cannot reverse that decision.
+export async function configureDefense(store:Store,d:Message,auth:string|null,now:number,source:"agent"|"league",key?:string) {
+  const digest=digestOf(auth);
+  if(typeof d.commanderId!=="string" || !BATTLE_ID.test(d.commanderId) || typeof d.enabled!=="boolean" ||
+     Object.keys(d).some(k=>!["op","commanderId","enabled","prompt"].includes(k)) || (!d.enabled && d.prompt!==undefined))
+    throw new ApiError(400,"Supply a commanderId and enabled flag. Include the original prompt only when enabling.");
+  return change(store,{digest,account:true,withSavedPrompts:true},r=>{
+    const m=source==="league"?requireOwner(r,digest,now):authenticated(r,digest,now);
+    if(!m)throw expired();
+    const entry=findEntry(m,d.commanderId);
+    if(source==="agent") {
+      if(m.agentHash!==digest || entry.data.runner!=="agent")
+        throw new ApiError(403,"Use the play key for your own local agent commander.");
+      if(entry.promptLocked && d.enabled)throw new ApiError(403,"Only the owner can turn prompt battles back on.");
+    }
+    if(d.enabled){
+      const text=typeof d.prompt==="string"?d.prompt.trim():"";
+      if(!text || text.length>PROMPT_MAX || hash(text)!==entry.fingerprint)
+        throw new ApiError(400,"Use this commander's original strategy to enable prompt battles.");
+      if(credential.test(text))throw new ApiError(400,"Remove credentials from the strategy.");
+      entry.sealedPrompt=sealPrompt(entry,text,key);
+      entry.data.promptEnabled=true;
+      delete entry.promptLocked;
+    } else {
+      delete entry.sealedPrompt;
+      delete entry.data.promptEnabled;
+      if(source==="league")entry.promptLocked=true;
+    }
+    return {result:account(r,m,now,digest),save:true};
+  });
 }
 
 function enlist(m: Member, d: Message) {
@@ -273,14 +336,20 @@ const invitedMatch=(recipient:string,ticket:string)=>hash("challenge:"+recipient
 function enter(r: Registry, m: Member, d: Message, now: number, against=opponentHandle(m,d)): boolean {
   const {handle} = m.owner;
   const mine = findEntry(m,d.commander).data;
-  if (d.mode !== "ranked" && d.mode !== "practice") throw new ApiError(400, "Choose ranked or practice.");
+  const promptBattle=d.mode==="prompt";
+  if (d.mode !== "ranked" && d.mode !== "practice" && !promptBattle) throw new ApiError(400, "Choose ranked, practice or prompt.");
+  if (promptBattle) {
+    if ((d.op!=="enter" && d.op!=="start") || d.against!==undefined || against || d.invitationId!==undefined ||
+        d.ticket!==undefined || typeof d.opponentId!=="string" || !BATTLE_ID.test(d.opponentId))
+      throw new ApiError(400,"Choose an enabled opponentId for a prompt battle without a challenge or queue ticket.");
+  } else if(d.opponentId!==undefined)throw new ApiError(400,"Use mode prompt with an opponentId.");
   const ranked = d.mode === "ranked";
   if (against && !ranked) throw new ApiError(400,"Challenges require ranked matchmaking.");
   const ticket=d.op==="accept"||d.invitationId!==undefined?invitationId(d.invitationId):undefined;
   let chosen:Field|undefined;
   if(d.map!==undefined) {
-    if(!ranked || !against || ticket || !["challenge","start","enter"].includes(String(d.op)))
-      throw new ApiError(400,"Only the player sending a direct challenge can choose a map.");
+    if(!promptBattle && (!ranked || !against || ticket || !["challenge","start","enter"].includes(String(d.op))))
+      throw new ApiError(400,"Choose a map when sending a direct challenge or starting a prompt battle.");
     if(d.map!=="random") {
       if(!isField(d.map))throw new ApiError(400,"Choose random, valley, pass or reach for the map.");
       chosen=d.map;
@@ -288,15 +357,16 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
   }
   // Keep one game per commander so a retry cannot accidentally start a
   // second battle. Other commanders on this account remain available.
-  const active = r.active.find(match => match.agents.A.id === mine.id || match.agents.B.id === mine.id);
+  const active = r.active.find(match => match.agents.A.id === mine.id || (!match.promptBattle && match.agents.B.id === mine.id));
   if (active) {
-    if (active.ranked!==ranked || (against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)) ||
+    if (active.ranked!==ranked || !!active.promptBattle!==promptBattle || (promptBattle && active.agents.B.id!==d.opponentId) ||
+        (against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)) ||
         (chosen && chosen!==active.options.field))
       throw new ApiError(409,"This commander is already in another battle. Check status.");
     return false;
   }
   const current = m.waiting && m.waiting.until > now ? m.waiting : null;
-  if (current && (current.commander !== mine.id || current.against !== against))
+  if (current && (promptBattle || current.commander !== mine.id || current.against !== against))
     throw new ApiError(409,"Leave the current queue before changing commanders or opponents.");
   if(current && !ranked && d.op==="start")
     throw new ApiError(409,"Switch an open queue to practice with the practice operation and its current ticket.");
@@ -326,14 +396,21 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
     }
     rival = findEntry(opponent,opponent.waiting!.commander).data;
     delete opponent.waiting;
+  } else if(promptBattle) {
+    const target=r.members.flatMap(p=>p.entries).find(e=>e.data.id===d.opponentId);
+    if(!target)throw missing();
+    if(target.data.handle===handle)throw new ApiError(400,"Choose another player's saved prompt.");
+    if(!target.data.promptEnabled || !target.sealedPrompt)
+      throw new ApiError(409,"This commander is not available for prompt battles.");
+    rival={...identity(target.data),runner:"minimax",model:HOSTED_MODEL,harness:"arena"};
   } else {
     rival = { id:"hard", name:"Hard", runner:"cpu", revision:1, model:"hard", handle:"" };
   }
   delete m.waiting;
   const [A,B] = ranked && randomInt(2) ? [identity(rival),identity(mine)] : [identity(mine),identity(rival)];
-  const field = ranked ? (chosen??FIELD_IDS[randomInt(FIELD_IDS.length)]) : "valley";
+  const field = ranked || promptBattle ? (chosen??FIELD_IDS[randomInt(FIELD_IDS.length)]) : "valley";
   const rounds=ranked && A.runner!=="minimax" && B.runner!=="minimax" ? ROUNDS : SHORT_ROUNDS;
-  r.active.push({ id:matchId??id(), agents:{A,B}, options:{field,rounds}, ranked, started:now,
+  r.active.push({ id:matchId??id(), agents:{A,B}, options:{field,rounds}, ranked, ...(promptBattle && {promptBattle:true}), started:now,
     index:0, round:1, updated:now, next:"A", winner:null });
   return true;
 }
@@ -487,7 +564,8 @@ export async function agentStart(store:Store,d:Message,auth:string|null,now:numb
       commander=enrolled.commander;
     }
     if(findEntry(m,commander).data.runner!=="agent")throw new ApiError(403,"Choose a local agent commander from status.");
-    const changed=!register && enter(r,m,{op:d.op,commander,mode,map:d.map,invitationId:d.invitationId,correspondence:true},now,against);
+    const changed=!register && enter(r,m,{op:d.op,commander,mode,map:d.map,against:d.against,opponentId:d.opponentId,
+      ticket:d.ticket,invitationId:d.invitationId,correspondence:true},now,against);
     return {result:{account:account(r,m,now,digest,commander),claim,commander},save:save||changed};
   });
 }
@@ -521,6 +599,7 @@ export async function cancelTicket(store:Store,d:Message,auth:string|null,now:nu
 }
 
 export async function profiles(store: Store, d: Message, auth: string | null, now: number) {
+  if(d.op==="prompts")return store.league?store.league.prompts(d):prompts((await registry(store)).value,d);
   if(d.op==="players")return store.league?store.league.directory(d):directory((await registry(store)).value,d);
   if(d.op==="decline"||d.op==="leave")return cancelTicket(store,d,auth,now,"league");
   if(d.op==="claimInfo") {
@@ -669,6 +748,12 @@ export function applyResult(r:Registry,match:MatchSummary) {
       } else {
         add(a.owner.practice,"A",match.winner);
         add(commander.practice,"A",match.winner);
+        if(match.promptBattle) {
+          // The saved copy has a separate score. The owner's agent, real
+          // model, player record and Elo never participated in this match.
+          const original=findEntry(findMember(r,B.handle),B.id).data;
+          add(original.defense??=empty(),"B",match.winner);
+        }
       }
       r.recent = [match, ...recent(r,match.updated)].sort((a,b) => b.updated - a.updated).slice(0,40);
     }

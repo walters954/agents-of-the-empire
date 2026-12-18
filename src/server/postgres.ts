@@ -4,7 +4,7 @@ import { ApiError, ROOM_LIFETIME } from "../arena/protocol.ts";
 import type { Entry, Store } from "./store.ts";
 import { applyResult, type Lookup, type Message, type Mutation } from "./rankings.ts";
 import { PgInsights } from "./pg-insights.ts";
-import { pgDirectory, pgStandings } from "./pg-public.ts";
+import { pgDirectory, pgPrompts, pgStandings } from "./pg-public.ts";
 import { persistChanges, selectRegistry } from "./pg-registry.ts";
 import { transaction } from "./pg-pool.ts";
 
@@ -23,6 +23,7 @@ export class PgStore implements Store {
   readonly league=this;
   constructor(private readonly pool:Pool){this.insights=new PgInsights(pool);}
   directory(d:Message){return pgDirectory(this.pool,d);}
+  prompts(d:Message){return pgPrompts(this.pool,d);}
   standings(now:number){return pgStandings(this.pool,now);}
   readRegistry(lookup:Lookup){return selectRegistry(this.pool,lookup);}
   changeRegistry<T>(lookup:Lookup,apply:Mutation<T>):Promise<T>{

@@ -1,12 +1,13 @@
 import type { Pool, PoolClient } from "pg";
-import { HANDLE, LIVE_WINDOW, REPLAY_LIFETIME, type Directory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
+import { HANDLE, LIVE_WINDOW, REPLAY_LIFETIME, type Commander, type Directory, type PromptDirectory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
 import { ROOM_LIFETIME } from "../arena/protocol.ts";
-import { directoryQuery, identity, publicOwner, publicStandings, type Message } from "./rankings.ts";
+import { directoryQuery, identity, promptPageSize, promptQuery, publicPrompt, publicOwner, publicStandings, type Message } from "./rankings.ts";
 
 // Select only public documents. Keep an explicit output boundary as well so
 // adding a field to a stored profile or match cannot make it public by default.
 const match = (m:MatchSummary):MatchSummary => ({
   id:m.id, ranked:m.ranked, started:m.started, round:m.round, index:m.index, updated:m.updated, winner:m.winner,
+  ...(m.promptBattle && {promptBattle:true}),
   agents:{A:identity(m.agents.A), B:identity(m.agents.B)},
   options:{field:m.options.field, rounds:m.options.rounds},
   ...(m.next !== undefined && {next:m.next}),
@@ -136,6 +137,23 @@ export async function pgStandings(pool:Pool|PoolClient, now:number):Promise<Lead
     live:board.live.map(match), privateActive:board.privateActive,
     paused:board.paused.map(match), recent:board.recent.map(match), waiting:board.waiting,
   };
+}
+
+export async function pgPrompts(pool:Pool|PoolClient, d:Message):Promise<PromptDirectory> {
+  const {q,offset}=promptQuery(d);
+  const {rows:[page]}=await pool.query<{total:number; commanders:Commander[]}>(`
+    WITH choices AS (
+      SELECT data FROM empire.commanders
+      WHERE sealed_prompt IS NOT NULL AND data->>'promptEnabled'='true'
+        AND (strpos(handle,$1)>0 OR strpos(lower(data->>'name'),$1)>0)
+    )
+    SELECT count(*)::int AS total, ARRAY(
+      SELECT data FROM choices
+      ORDER BY coalesce((data->'defense'->>'wins')::int,0) DESC, (data->>'id') COLLATE "C"
+      LIMIT $2 OFFSET $3
+    ) AS commanders FROM choices`,[q,promptPageSize,offset]);
+  const end=offset+promptPageSize;
+  return {commanders:page.commanders.map(publicPrompt),total:page.total,next:end<page.total?end:null};
 }
 
 export async function pgDirectory(pool:Pool|PoolClient, d:Message):Promise<Directory> {

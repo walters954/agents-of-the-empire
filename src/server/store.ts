@@ -8,7 +8,7 @@ export type Entry<T> = { value: T; etag: string };
 export interface Store {
   /** Postgres uses indexed lookups and a single match+rating transaction. */
   insights?:PgInsights;
-  league?:Pick<PgStore,"readRegistry"|"changeRegistry"|"directory"|"standings"|"commitBattle">;
+  league?:Pick<PgStore,"readRegistry"|"changeRegistry"|"directory"|"prompts"|"standings"|"commitBattle">;
   privateActive?(now:number):number;
   read<T>(key: string, forUpdate?: boolean): Promise<Entry<T> | null>;
   /** No etag means create-only. A mismatched version must never overwrite a turn. */

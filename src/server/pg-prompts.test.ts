@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { testDatabase } from "../../test/database-guard.ts";
+import { HOSTED_MODEL } from "../arena/league.ts";
+import { newToken } from "../arena/protocol.ts";
+import { createLeague } from "./league.ts";
+import { migrate } from "./migrate.ts";
+import { openPool } from "./pg-pool.ts";
+import { PgStore } from "./postgres.ts";
+import { hash } from "./rooms.ts";
+
+const url=testDatabase();
+test("an encrypted prompt persists across cold starts without assigning its author a seat or charging their allowance",{
+  skip:!url,
+},async t=>{
+  const pool=openPool(url!);
+  t.after(()=>pool.end());
+  const token=()=>"emp_"+newToken();
+  const blue=token(),ember=token(),other=token();
+  const prompt="Guard the western pass until the fifth sunrise.";
+  const attacking="Secure both mines first.";
+  const key="12".repeat(32);
+  const modelInputs:string[]=[];
+  const fake:typeof fetch=async(_,init)=>{
+    modelInputs.push(JSON.parse(String(init?.body)).messages[1].content);
+    return Response.json({choices:[{message:{content:'{"actions":[]}'}}]});
+  };
+  const post=async(path:string,auth:string,d?:object,status=200)=>{
+    const handler=createLeague(new PgStore(pool),fake,Date.now,{key:"test",checkPlan:async()=>{},promptKey:key});
+    const req=new Request("http://localhost/api/"+path,{method:d?"POST":"GET",body:d&&JSON.stringify(d),
+      headers:{"content-type":"application/json",...(auth&&{authorization:"Bearer "+auth})}});
+    const response=await handler(req,"test");
+    const raw=await response.text();
+    assert.equal(response.status,status);
+    for(const secret of [prompt,attacking,key,hash(prompt),hash(attacking),"sealedPrompt","promptLocked"]) {
+      assert.ok(!raw.includes(secret),"Private field in API response.");
+    }
+    return JSON.parse(raw);
+  };
+  const api=(auth:string,d:object,status?:number)=>post("agent",auth,d,status);
+  const league=(auth:string,d?:object,status?:number)=>post("league",auth,d,status);
+  // Simulate a previous deployment with a real player and no v3 columns.
+  const user=await api(ember,{op:"register",signup:true,handle:"harbor",name:"Osprey",fingerprint:hash(prompt),model:"local"});
+  const target=user.commanderId;
+  await pool.query(`ALTER TABLE empire.commanders DROP COLUMN sealed_prompt, DROP COLUMN prompt_locked;
+    INSERT INTO empire.schema_versions(version) VALUES(1),(2)`);
+  const dry=await migrate(pool,undefined,true);
+  assert.ok(dry.dryRun && !dry.applied);
+  const migration=await migrate(pool);
+  assert.equal(migration.version,3);
+  assert.equal(migration.applied,true);
+  assert.equal(migration.players,1);
+  assert.equal((await migrate(pool)).applied,false);
+  await api(ember,{op:"defense",commanderId:target,enabled:true,prompt});
+  const stored=async()=> (await pool.query("SELECT * FROM empire.commanders WHERE id=$1",[target])).rows[0];
+  const row=await stored();
+  assert.ok(row.sealed_prompt.startsWith("v1."));
+  const profile=await new PgStore(pool).readRegistry({handles:["harbor"],account:true});
+  assert.equal(profile.members[0].entries[0].sealedPrompt,undefined);
+  assert.equal(row.prompt,null);
+  assert.ok(!JSON.stringify(row).includes(prompt));
+  const page=await api("",{op:"prompts",query:"@HAR"});
+  assert.deepEqual(page,await league("",{op:"prompts",query:"sprey"}));
+  assert.deepEqual(page.commanders,[{handle:"harbor",name:"Osprey",revision:1,commanderId:target,defense:{wins:0,losses:0,draws:0}}]);
+  assert.equal((await api("",{op:"prompts",offset:12})).commanders.length,0);
+  await league(blue,{op:"signup",handle:"dawn"});
+  const {enlisted}=await league(blue,{op:"enlist",saveOnly:true,runner:"minimax",model:HOSTED_MODEL,name:"Swift",fingerprint:hash(attacking)});
+  await league(blue,{op:"defense",commanderId:enlisted,enabled:true,prompt:attacking});
+  const start={op:"enter",commander:enlisted,mode:"prompt",opponentId:target};
+  const {active}=await league(blue,start);
+  const {id}=active;
+  assert.ok(active.promptBattle && !active.ranked);
+  assert.equal((await league(blue,start)).active.id,id);
+  assert.ok((await league("")).live[0].promptBattle);
+  assert.equal((await api(ember,{op:"status"})).ongoing.length,0);
+  await league(ember,{op:"duel",id},403);
+  await league(ember,{op:"concede",id,index:0},403);
+  await league(other,{op:"respond",id,index:0},403);
+  const live=await api(ember,{op:"start",commanderId:target,mode:"practice"});
+  await league(blue,{op:"think",id,index:0,useSaved:true});
+  await league(blue,{op:"respond",id,index:1});
+  assert.ok(modelInputs[0].includes(attacking) && !modelInputs[0].includes(prompt));
+  assert.ok(modelInputs[1].includes(prompt) && !modelInputs[1].includes(attacking));
+  const battle=await league("",{op:"watch",id});
+  assert.equal(battle.promptBattle,true);
+  assert.equal(battle.index,2);
+  const state=(await pool.query("SELECT state,ember FROM empire.matches WHERE id=$1",[id])).rows[0];
+  assert.equal(state.ember,null);
+  for(const hidden of [row.sealed_prompt,prompt,attacking])assert.ok(!JSON.stringify(state).includes(hidden));
+  const attempts=await pool.query("SELECT handle FROM empire.minimax_attempts");
+  assert.deepEqual(attempts.rows.map(r=>r.handle),["dawn","dawn"]);
+  await league(blue,{op:"concede",id,index:2});
+  const status=await api(ember,{op:"status"});
+  assert.deepEqual(status.ongoing.map((m:{id:string})=>m.id),[live.match.id]);
+  assert.equal(status.recent.length,0);
+  assert.equal(status.player.practice.wins,0);
+  assert.equal(status.commanders[0].defense.wins,1);
+  assert.equal((await stored()).sealed_prompt,row.sealed_prompt);
+  assert.equal((await api("",{op:"prompts"})).commanders[0].commanderId,target);
+  const board=await league("");
+  assert.ok(board.recent[0].promptBattle);
+  assert.equal(board.global.commanders[0].handle,"dawn");
+  assert.equal(board.global.commanders[0].losses,1);
+  assert.equal(board.practice.commanders[0].promptEnabled,true);
+  assert.equal(board.commanders.length,0);
+  const owner=token();
+  await league(owner,{op:"claim",handle:"harbor",id:user.privateClaim.url.slice(-20),code:user.privateClaim.code,keepAgent:true});
+  await league(owner,{op:"defense",commanderId:target,enabled:false});
+  assert.equal((await stored()).sealed_prompt,null);
+  assert.equal((await stored()).prompt_locked,true);
+  await api(ember,{op:"defense",commanderId:target,enabled:true,prompt},403);
+  assert.equal((await api("",{op:"prompts",query:"Osprey"})).total,0);
+  assert.equal(modelInputs.length,2);
+});

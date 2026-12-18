@@ -415,3 +415,26 @@ input[type=file]::file-selector-button { cursor:pointer; color:#ffe0a4; backgrou
 .score-report tfoot tr:first-child { background:#0b132c; color:var(--gold); font:400 26px/1.15 var(--face); }
 .score-report tfoot tr:first-child > * { font-weight:400; }
 .score-report .fine { margin-top:10px; }
+
+/* Saved strategies have a separate entry point from ranked invitations. */
+.prompt-entry,.battle-saved { display:inline-flex; align-items:center; justify-content:center; gap:6px; color:#abf3d9; font-weight:700; white-space:nowrap; }
+.prompt-entry { min-height:33px; font-size:14px; margin-top:6px; padding:5px 13px; border:1px solid #8acdb5a3; border-radius:6px; background:#0d2342ee; box-shadow:0 2px #091330; text-shadow:0 1px 2px #03142a; }
+.prompt-entry:hover { color:#fff2be; border-color:#ebc574; background:#1c3157; }
+.ranking.prompt-ready { gap:10px; }
+.prompt-ready>:first-child { display:flex; flex:1; min-width:0; gap:inherit; align-items:center; }
+.battle-saved { flex:none; font-size:12px; background:#1d4456; border:1px solid #36776e; border-radius:5px; padding:7px 9px; min-height:34px; transition:color .15s,background .15s; }
+.battle-saved:hover,.battle-saved:focus-visible { background:#2a645c; color:white; }
+.saved-directory>p.fine { margin-top:8px; }
+.saved-directory>.between { flex-wrap:wrap; gap:12px; }
+.saved-directory .bout-info small:last-child { color:#b5efd9; }
+.saved-directory .btn { flex:none; }
+@container (max-width:395px) {
+  .ranking.prompt-ready { gap:6px; }
+  .battle-saved { padding:6px; font-size:11px; }
+  .battle-saved .i-sparkle {display:none;}
+}
+@media(max-width:480px){
+  .ranking.prompt-ready { gap:5px; }
+  .battle-saved { padding:6px; font-size:11px; }
+  .battle-saved .i-sparkle {display:none;}
+}

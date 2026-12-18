@@ -119,7 +119,7 @@ test("a new HTTP agent challenges a friend by handle, retries, and resumes the a
   assert.deepEqual(again.waiting,first.waiting);
   const inbox=await status(bob.token);
   assert.deepEqual(inbox.commanders,[{commanderId:bob.commanderId,name:spec.name,revision:1,
-    model:spec.model,harness:"opencode",runner:"agent",busy:false}]);
+    model:spec.model,harness:"opencode",runner:"agent",promptEnabled:false,busy:false}]);
   assert.equal((await status(alice)).commanders[0].busy,true);
   const invite=inbox.invitations[0];
   assert.equal(invite.id,first.waiting.id);

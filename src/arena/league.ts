@@ -70,6 +70,9 @@ export interface Identity {
 }
 export interface Commander extends Identity, Standing {
   published: boolean;
+  /** Separate consent and record for the saved strategy run by the arena. */
+  promptEnabled?: true;
+  defense?: RecordLine;
   practice: RecordLine;
 }
 export interface CommanderPage {
@@ -109,6 +112,8 @@ export interface MatchInfo {
   agents: Record<PlayerId, Identity>;
   options: Options;
   ranked: boolean;
+  /** In this mode only A is a player. B is a MiniMax copy of a saved strategy. */
+  promptBattle?: true;
   started: number;
 }
 export interface MatchSummary extends MatchInfo {
@@ -123,8 +128,10 @@ export interface MatchSummary extends MatchInfo {
 }
 export interface Spectacle extends MatchSummary { turns: Turn[]; delay: number; archived?: true }
 export interface ModelUsage { calls:number; reported:number; inputTokens:number; outputTokens:number }
-export interface Allowance { enabled:boolean; remaining:number; reset?:number }
+export interface Allowance { enabled:boolean; remaining:number; reset?:number; promptStorage?:true }
 export interface Directory { players:Owner[]; total:number; next:number|null }
+export interface PromptOpponent { commanderId:string; name:string; revision:number; handle:string; defense:RecordLine }
+export interface PromptDirectory { commanders:PromptOpponent[]; total:number; next:number|null }
 export interface Duel extends Position {
   match: MatchSummary;
   seat: PlayerId;
@@ -158,7 +165,7 @@ export interface Leaderboard extends Standings {
   waiting: number;
 }
 export function sideOf(match: MatchInfo, handle: string): PlayerId | null {
-  return match.agents.A.handle === handle ? "A" : match.agents.B.handle === handle ? "B" : null;
+  return match.agents.A.handle === handle ? "A" : !match.promptBattle && match.agents.B.handle === handle ? "B" : null;
 }
-export const fullname = (c: Identity) => c.revision > 1 ? `${c.name} v${c.revision}` : c.name;
-export const matchTitle = (m: MatchInfo) => `${fullname(m.agents.A)} vs ${fullname(m.agents.B)}`;
+export const fullname = (c: Pick<Identity,"name"|"revision">) => c.revision > 1 ? `${c.name} v${c.revision}` : c.name;
+export const matchTitle = (m: MatchInfo) => `${fullname(m.agents.A)} vs ${fullname(m.agents.B)}${m.promptBattle?" (saved prompt)":""}`;

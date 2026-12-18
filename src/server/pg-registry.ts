@@ -17,6 +17,10 @@ export async function selectRegistry(db:Pool|PoolClient, lookup:Lookup):Promise<
       UNION SELECT handle FROM empire.commanders WHERE id=$6
       UNION SELECT azure FROM empire.matches WHERE id=$7
       UNION SELECT ember FROM empire.matches WHERE id=$7 AND ember IS NOT NULL
+      -- A saved prompt has no second participant. Look up its author only
+      -- by this match, without adding it to the author's games or history.
+      UNION SELECT summary->'agents'->'B'->>'handle' FROM empire.matches
+        WHERE id=$7 AND summary->>'promptBattle'='true'
     ), selection AS (
       SELECT handle FROM chosen
       UNION SELECT handle FROM empire.tickets WHERE $8::boolean AND against IN (SELECT handle FROM chosen)
@@ -40,7 +44,9 @@ export async function selectRegistry(db:Pool|PoolClient, lookup:Lookup):Promise<
         FROM empire.credentials WHERE handle=p.handle
       ) creds
       CROSS JOIN LATERAL (
-        SELECT jsonb_agg(jsonb_build_object('data',data,'fingerprint',fingerprint,'prompt',prompt)
+        SELECT jsonb_agg(jsonb_build_object('data',data,'fingerprint',fingerprint,'prompt',prompt,
+                         'sealedPrompt',CASE WHEN $10::boolean THEN sealed_prompt END,
+                         'promptLocked',nullif(prompt_locked,false))
                          ORDER BY ordinal) all_entries
         FROM empire.commanders WHERE handle=p.handle
       ) entries
@@ -64,7 +70,7 @@ export async function selectRegistry(db:Pool|PoolClient, lookup:Lookup):Promise<
       'members',coalesce((SELECT jsonb_agg(member ORDER BY ordinal) FROM people),'[]'::jsonb),
       'active',coalesce((SELECT jsonb_agg(summary ORDER BY updated_at DESC) FROM ongoing),'[]'::jsonb),
       'recent',coalesce((SELECT jsonb_agg(summary ORDER BY updated_at DESC) FROM completed),'[]'::jsonb)
-    ) AS snapshot`,[digest,otherDigest,handles,claim,passkey,commander,match,account,queueAt]);
+    ) AS snapshot`,[digest,otherDigest,handles,claim,passkey,commander,match,account,queueAt,!!lookup.withSavedPrompts]);
   return rows[0].snapshot;
 }
 
@@ -100,11 +106,18 @@ export async function saveMember(db:PoolClient,m:Member,before?:Member){
   for(const e of m.entries){
     const prev=before?.entries.find(p=>p.data.id===e.data.id);
     if(!prev){
-      await db.query("INSERT INTO empire.commanders(id,handle,data,fingerprint,prompt) VALUES($1,$2,$3,$4,$5)",
-        [e.data.id,handle,e.data,e.fingerprint,e.prompt]);
+      await db.query("INSERT INTO empire.commanders(id,handle,data,fingerprint,prompt,sealed_prompt,prompt_locked) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        [e.data.id,handle,e.data,e.fingerprint,e.prompt,e.sealedPrompt,!!e.promptLocked]);
     }else if(!equal(prev,e)){
-      await db.query("UPDATE empire.commanders SET data=$3,prompt=$4 WHERE id=$1 AND handle=$2",
-        [e.data.id,handle,e.data,e.prompt]);
+      // A rating or visibility change never needs to load, rewrite or
+      // erase the separately encrypted strategy.
+      if(prev.sealedPrompt!==e.sealedPrompt || prev.promptLocked!==e.promptLocked) {
+        await db.query("UPDATE empire.commanders SET data=$3,prompt=$4,sealed_prompt=$5,prompt_locked=$6 WHERE id=$1 AND handle=$2",
+          [e.data.id,handle,e.data,e.prompt,e.sealedPrompt,!!e.promptLocked]);
+      } else {
+        await db.query("UPDATE empire.commanders SET data=$3,prompt=$4 WHERE id=$1 AND handle=$2",
+          [e.data.id,handle,e.data,e.prompt]);
+      }
     }
   }
 }
@@ -120,7 +133,7 @@ export async function saveTicket(db:PoolClient,m:Member,before?:Member){
 export async function insertMatch(db:PoolClient,m:MatchSummary,state?:unknown,replayUntil?:number){
   await db.query(`
     INSERT INTO empire.matches(id,azure,ember,summary,updated_at,finished,counted,state,version,replay_until)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[m.id,m.agents.A.handle,m.agents.B.handle||null,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[m.id,m.agents.A.handle,m.promptBattle?null:m.agents.B.handle||null,
     m,m.updated,!!m.winner,!!m.counted,state,state?1:0,replayUntil]);
 }
 export async function persistChanges(db:PoolClient,before:Registry,after:Registry){

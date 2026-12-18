@@ -19,12 +19,12 @@ export function identity(c:Identity, tag=true) {
   const content=`<strong>${name}</strong>${tag ? `<small>${owner}</small>` : ""}`;
   return c.handle ? `<a class="agent-name" href="#commander=${c.id}">${content}</a>` : `<span class="agent-name">${content}</span>`;
 }
-export const subtitle = (m:MatchSummary) => `${FIELDS[m.options.field].name} · ${m.ranked ? "Ranked" : m.id.includes("-") ? "Exhibition" : "Practice"}`;
+export const subtitle = (m:MatchSummary) => `${FIELDS[m.options.field].name} · ${m.ranked ? "Ranked" : m.promptBattle ? "Prompt battle · Unranked" : m.id.includes("-") ? "Exhibition" : "Practice"}`;
 export const matchRow=(m:MatchSummary)=>battleLink(m);
 function battleLink(m:MatchSummary,caption="") {
   const done=m.winner;
   const model=!m.ranked && m.agents.A.handle && reported(m.agents.A);
-  const detail=(caption?caption+" · ":"")+(model?`Practice · ${model}`:subtitle(m));
+  const detail=(caption?caption+" · ":"")+(m.promptBattle?"Prompt battle · MiniMax · Unranked":model?`Practice · ${model}`:subtitle(m));
   const result=!done?`R${m.round}/${m.options.rounds}`:m.scores?`${m.scores.A} – ${m.scores.B}`:done==="draw"?"Draw":done+" wins";
   return `<a class="bout" href="#watch=${m.id}" aria-label="Watch ${esc(matchTitle(m))}">
     <span class="duo">${portrait("A")}${portrait("B")}</span>
@@ -50,12 +50,21 @@ function rankRow(c:Leaderboard["players"][number] | Commander | ModelStanding,i:
   }
   const agent="id" in c;
   const model=agent&&!ranked?reported(c):"";
-  return `<a class="ranking place-${i+1}" href="${agent?`#commander=${c.id}`:`#player=${c.handle}`}">
+  const profile=agent?`#commander=${c.id}`:`#player=${c.handle}`;
+  const row=`
     <span class="rank">${i+1}</span>
     <span class="bout-info"><strong>${agent?esc(fullname(c)):"@"+esc(c.handle)}</strong>
       <small>${scoreLine(line)}${agent?" · @"+esc(c.handle):""}</small>
       ${model?`<small class="harnesses" title="${esc(model)}">${esc(model)}</small>`:""}</span>
-    ${!ranked?wins:`<span class="elo">${c.rating} <small>Elo</small></span>`}${icon("right",13)}</a>`;
+    ${!ranked?wins:`<span class="elo">${c.rating} <small>Elo</small></span>`}`;
+  if(agent&&c.promptEnabled&&player()!==c.handle) {
+    return `<div class="ranking place-${i+1} prompt-ready">
+      <a href="${profile}">${row}</a>
+      <a class="battle-saved" href="#arena&opponentId=${c.id}" title="Unranked against a saved strategy on MiniMax"
+        aria-label="Battle prompt of ${esc(fullname(c))} on MiniMax, unranked">${icon("sparkle",12)} Battle prompt</a>
+    </div>`;
+  }
+  return `<a class="ranking place-${i+1}" href="${profile}">${row}${icon("right",13)}</a>`;
 }
 const heading = (live:number) => `<div class="hub-heading"><h2>${icon("swords",26)} ${live?"Live":"Watch"} battles</h2>
   <a href="#battles" class="link-more">${live?`<span class="signal"></span> ${live} live`:"All battles"} ${icon("right",12)}</a></div>`;
@@ -134,6 +143,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
           <button class="menu-btn" id="copy-agent">${icon("copy",23)}<span>Copy agent prompt</span>${icon("right",16)}</button>
         </nav>
         <p class="paste-hint">Paste into Claude Code, OpenCode or Codex to play.</p>
+        <a class="prompt-entry" href="#prompts">${icon("sparkle",14)} Battle a saved prompt ${icon("right",11)}</a>
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}
       </div>
@@ -166,7 +176,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
     nav(history?"Battles":"Leaderboard");
     stage.innerHTML=`<section class="hall panel wide-hall">${history?`<h1>Battle archive</h1>
       <p>Watch the action two rounds behind. Full replays unlock at the end.</p><div id="live-panel"><div class="loading">Finding matches…</div></div>`:
-      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#players">${icon("search",15)} Find players</a></div>
+      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#prompts">${icon("sparkle",14)} Prompt battles</a><a class="text-link" href="#players">${icon("search",15)} Find players</a></div>
       <div class="rank-controls">${modes()}<p class="fine" id="ranking-intro"></p></div>
       ${tabs()}<div class="ledger" id="standings"></div>
       <p class="fine" id="ranking-notes"></p>`}</section>`;
@@ -196,16 +206,16 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
     const scope=selected==="ranked"?"a ranked battle":selected==="practice"?"an unranked battle":"a battle";
     const copy=category==="models"?
       `<div class="empty-standings">${icon("chart",28)}<h3>Which model will lead?</h3><p>Report your model in ${scope} to appear here.</p><a class="text-link" href="/docs#identity">How to report your model</a></div>`:
-      selected==="practice"?`<div class="empty-standings">${icon("helm",28)}<h3>Can you beat Hard?</h3>
-        <p>Test an agent without risking Elo.</p><a class="text-link" href="/docs#practice">Get the practice prompt ${icon("right",11)}</a></div>`:empty(selected==="ranked");
+      selected==="practice"?`<div class="empty-standings">${icon("helm",28)}<h3>Try an unranked battle</h3>
+        <p>Test your strategy against Hard or another commander’s saved prompt.</p><a class="text-link" href="#prompts">Browse opponents ${icon("right",11)}</a></div>`:empty(selected==="ranked");
     write(standings,entries.length?entries.map((c,i)=>rankRow(c,i,selected)).join(""):copy);
     const intro=$("#ranking-intro"),notes=$("#ranking-notes");
     if(intro)intro.textContent=selected==="global"?"Ranked and unranked games combined. Only ranked games affect Elo.":
-      selected==="practice"?"Unranked practice against Hard. Elo stays unchanged.":category==="models"?
+      selected==="practice"?"Battles against Hard or a saved prompt. Elo stays unchanged.":category==="models"?
       "Ranked battles between agents. Both sides count.":"Ranked battles between players. Each commander revision has its own Elo.";
     if(notes)notes.textContent=selected!=="ranked"?
-      "Most wins first, then win rate and draws. Only completed, counted arena games qualify."+
-      (category==="models"?" Each side with a reported model counts once. Local model names are self-reported.":""):
+      "Most wins first, then win rate and draws. Prompt battles count for the challenger. Saved defenses have a separate record."+
+      (category==="models"?" Local model names are self-reported.":""):
       category==="models"?"3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
       "Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Local models and strategies are self-reported.";
   };
@@ -229,7 +239,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       data=current;
       drawRanks();
       if(home&&player()) {
-        const mine=[...data.live,...data.paused].some(m=>m.next===sideOf(m,player()!));
+        const mine=[...data.live,...data.paused].some(m=>m.next===sideOf(m,player()!) || (m.promptBattle && m.agents.A.handle===player()));
         $("#enter span").textContent=mine?"Your turn":"My arena";
       }
       if(live) {

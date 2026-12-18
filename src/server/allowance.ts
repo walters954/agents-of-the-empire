@@ -8,14 +8,14 @@ export const attemptLifetime=7*86400000;
 const windows=[{ms:5*3600000,site:60,player:15},{ms:attemptLifetime,site:210,player:45}];
 export const allowancePath="league/v1/allowance.json";
 export type Attempt={at:number;handle:string};
-export type Hosted={ key:string; checkPlan:()=>Promise<void> };
+export type Hosted={ key:string; promptKey?:string; checkPlan:()=>Promise<void> };
 const unavailable=()=>new ApiError(503,"Arena MiniMax is paused. Try later or use your local agent for a new battle.");
 export function hostedConfig(env:NodeJS.ProcessEnv=process.env):Hosted|undefined {
   const key=env.MINI_MAX_M_PLAN_API_KEY?.trim();
   // Use the subscription credential only. A standard API key can read
   // subscription percentages but bill a separate balance.
   if(env.MINIMAX_HOSTED==="0"||!key||/^sk-api/i.test(key))return;
-  return {key,checkPlan:()=>checkPlan(key,fetch)};
+  return {key,promptKey:env.EMPIRE_PROMPT_KEY?.trim(),checkPlan:()=>checkPlan(key,fetch)};
 }
 export async function checkPlan(key:string,request:typeof fetch){
   try{
@@ -51,13 +51,14 @@ export async function allowance(store:Store,host:Hosted|undefined,handle:string,
   return remainingAllowance(row?.value??[],handle,now);
 }
 const exhausted=()=>new ApiError(429,"MiniMax turn limit reached. Your battle is saved. Return after the allowance resets.");
-export async function reserve(store:Store,host:Hosted|undefined,handle:string,now:number) {
+export async function reserve(store:Store,host:Hosted|undefined,handle:string,now:number,beforeCharge?:()=>Promise<void>) {
   if(!host)throw unavailable();
   if(store.insights){
     // Reject known exhaustion cheaply. Never hold a connection or a budget
     // lock across a provider call. The reservation rechecks both windows.
     if(!(await store.insights.allowance(handle,now)).remaining)throw exhausted();
     await host.checkPlan();
+    if(beforeCharge)await beforeCharge();
     if(!await store.insights.reserve(handle,now))throw exhausted();
     return host.key;
   }
@@ -66,6 +67,7 @@ export async function reserve(store:Store,host:Hosted|undefined,handle:string,no
     const recent=(row?.value??[]).filter(a=>a.at>now-attemptLifetime);
     if(!remainingAllowance(recent,handle,now).remaining)throw exhausted();
     if(!i)await host.checkPlan();
+    if(beforeCharge)await beforeCharge();
     // All instances share one rolling budget. Fail closed on any conflict
     // that we cannot resolve, even when concurrent requests use other games.
     if(await store.save(allowancePath,[...recent,{at:now,handle}],row?.etag,"permanent"))return host.key;

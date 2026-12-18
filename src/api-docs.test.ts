@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { FIELD_IDS } from "./arena/match.ts";
 import { PHASES, SERVICES, TOPICS } from "./arena/insights.ts";
-import { SITE } from "./arena/league.ts";
+import { PROMPT_MAX, SITE } from "./arena/league.ts";
 import { newToken } from "./arena/protocol.ts";
 import { agentGuide } from "./server/agents.ts";
 import { createLeague } from "./server/league.ts";
+import { promptPageSize } from "./server/rankings.ts";
 import { hash } from "./server/rooms.ts";
 import { LocalStore } from "./server/store.ts";
 import { callsEndpoint } from "./server/traffic.ts";
@@ -35,8 +36,14 @@ test("discovery, agent guide and API schema agree on operations and examples",()
     assert.ok(Object.hasOwn(schemas,name),"Unresolved schema "+name);
   assert.deepEqual(schemas.Battlefield.enum,FIELD_IDS);
   assert.deepEqual(schemas.ChallengeMap.enum,["random",...FIELD_IDS]);
+  assert.equal(schemas.PromptDirectory.properties.commanders.maxItems,promptPageSize);
   assert.equal(schemas.Start.properties.map.$ref,schemas.Challenge.properties.map.$ref);
-  assert.deepEqual(schemas.Start.dependentRequired.map,["against"]);
+  assert.equal(schemas.Start.if.properties.mode.const,"prompt");
+  assert.deepEqual(schemas.Start.if.required,["mode"]);
+  assert.deepEqual(schemas.Start.then.required,["opponentId"]);
+  assert.equal(schemas.Start.then.properties.against,false);
+  assert.equal(schemas.Start.else.properties.opponentId,false);
+  assert.deepEqual(schemas.Start.else.dependentRequired.map,["against"]);
   assert.equal(schemas.Accept.properties.map,undefined);
   assert.deepEqual(schemas.Call.properties.service.enum,SERVICES);
   assert.deepEqual(schemas.Phase.enum,Object.keys(PHASES));
@@ -47,9 +54,11 @@ test("discovery, agent guide and API schema agree on operations and examples",()
   const guideText=read("agent.md");
   const requests=(text:string)=>Array.from(text.matchAll(/```json\n([\s\S]*?)\n```/g),m=>JSON.parse(m[1]));
   const bodies=requests(guideText);
-  for(const name of ["register","start","challengeOnSignup","move","finishFeedback"]){
+  for(const name of ["register","start","challengeOnSignup","prompts","commanders","startPrompt","enableDefense",
+    "disableDefense","move","respond","finishFeedback"]){
     const example=examples[name].value;
-    assert.deepEqual(bodies.find(row=>row.op===example.op&&row.phase===example.phase),example);
+    assert.deepEqual(bodies.find(row=>row.op===example.op&&row.phase===example.phase&&
+      row.mode===example.mode&&row.enabled===example.enabled),example);
   }
   const friends=requests(read("docs/league.md"));
   for(const name of ["register","challengeOnSignup"]){
@@ -61,6 +70,23 @@ test("discovery, agent guide and API schema agree on operations and examples",()
     assert.ok(guideText.includes(strategy));
     assert.equal(examples[name].value.fingerprint,hash(strategy));
   }
+});
+
+test("saved prompt examples use the original strategy only for explicit opt-in",()=>{
+  const defense=schemas.Defense;
+  assert.equal(defense.properties.prompt.writeOnly,true);
+  assert.equal(defense.properties.prompt.maxLength,PROMPT_MAX);
+  assert.equal(defense.if.properties.enabled.const,true);
+  assert.deepEqual(defense.then.required,["prompt"]);
+  assert.equal(defense.else.properties.prompt,false);
+  assert.deepEqual(Object.keys(examples).filter(name=>"prompt" in examples[name].value),["enableDefense"]);
+  assert.equal(hash(String(examples.enableDefense.value.prompt)),examples.register.value.fingerprint);
+  assert.equal(examples.enableDefense.value.commanderId,examples.startPrompt.value.opponentId);
+  assert.deepEqual(schemas.Respond.required,["op","id","index"]);
+  assert.deepEqual(Object.keys(schemas.Respond.properties).sort(),["id","index","op"]);
+  assert.equal(schemas.Respond.additionalProperties,false);
+  assert.ok(schemas.Match.properties.state.enum.includes("prompt_turn"));
+  assert.ok(schemas.TurnResult.properties.next.oneOf.some((s:{$ref:string})=>s.$ref==="#/components/schemas/Respond"));
 });
 
 test("two new friends can register, challenge, accept, play and report using the published examples",async()=>{

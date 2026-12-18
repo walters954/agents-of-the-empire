@@ -41,7 +41,7 @@ export function throttle() {
     if (now !== minute) { buckets.clear(); minute = now; }
     const kind = op === "signup" || op==="start" || op==="register" || op==="challenge" || op==="loginOptions" || op==="registerOptions" ? "create" :
       op === "claimStart" || op === "claim" || op === "claimInfo" || op === "linkAgent" || op === "connect" ? "claim" :
-      op === "think" ? "model" : op === "create" || op === "join" || op === "model" ? op : "room";
+      op === "think" || op === "respond" ? "model" : op === "create" || op === "join" || op === "model" ? op : "room";
     const k = `${ip}/${kind}`;
     const used = (buckets.get(k) || 0) + 1;
     buckets.set(k, used);

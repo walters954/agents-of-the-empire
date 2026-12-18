@@ -30,7 +30,7 @@ function route() {
   if (hash.startsWith("pov=")) { location.replace("/viewer/replays.html" + location.hash); return; }
   const params = new URLSearchParams(hash);
   if (params.has("calls")) { dispose=calls(); return; }
-  if (params.has("players")) { dispose=players(); return; }
+  if (params.has("players")||params.has("prompts")) { dispose=players(params.has("prompts")); return; }
   if (params.has("deploy")) { dispose=deploy(params); return; }
   if (params.has("watch")) { dispose=watch(params.get("watch")!); return; }
   if (["arena","login","player","commander","claim"].some(p=>params.has(p))) { dispose=profiles(params); return; }

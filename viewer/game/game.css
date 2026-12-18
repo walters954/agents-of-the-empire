@@ -1,6 +1,7 @@
 @import "./lobby.css";
 @import "./battle.css";
 @import "./league.css";
+@import "./prompt-battle.css";
 @import "./calls.css";
 @font-face { font-family: Jersey; src: url(/fonts/jersey-10-latin-400-normal.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: Exo; src: url(/fonts/exo-2-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -51,7 +52,7 @@ button:disabled { opacity: .48; cursor: not-allowed; filter: saturate(.55); }
 @keyframes rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pulse { 50% { opacity: .4; } }
 .hidden-tab #sky i, .still #sky i { animation-play-state: paused; }
-.still *, .still *::before, .still *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; }
+.still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
 .still #sky { display: none; }
 #chrome { display: flex; justify-content: space-between; align-items: center; padding: max(22px,env(safe-area-inset-top)) clamp(20px,2.6vw,48px) 0; gap: 10px; width: 100%; z-index: 5; position: relative; }
 [data-scene=home] #chrome { position: absolute; top: 0; left: 0; }

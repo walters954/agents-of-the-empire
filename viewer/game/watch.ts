@@ -22,7 +22,7 @@ export function inspect(game:GameState, i:number) {
 }
 export function duelHeader(m:MatchInfo) {
   return `<div class="duel-players">${(["A","B"] as const).map(p=>`<div class="duel-side ${p}">
-    ${portrait(p)}<div>${identity(m.agents[p])}${m.agents[p].handle && m.agents[p].model!=="local"?`<small class="duel-label" title="${esc(m.agents[p].model)}">${esc(m.agents[p].model)}</small>`:""}<span id="points-${p}" class="points"></span></div></div>`).join(`<div class="clash">${icon("swords",27)}<strong>VS</strong></div>`)}</div>`;
+    ${portrait(p)}<div>${identity(m.agents[p])}${m.agents[p].handle && m.agents[p].model!=="local"?`<small class="duel-label" title="${esc(m.agents[p].model)}">${m.promptBattle && p==="B"?"MiniMax · Saved prompt":esc(m.agents[p].model)}</small>`:""}<span id="points-${p}" class="points"></span></div></div>`).join(`<div class="clash">${icon("swords",27)}<strong>VS</strong></div>`)}</div>`;
 }
 export function totals(game:GameState, side?:"A"|"B") {
   for(const p of ["A","B"] as const) {
@@ -143,11 +143,12 @@ export function watch(id:string) {
     $("#playback").innerHTML=playing?icon("pause")+" Pause":ended?icon("restart")+" Replay":icon("play")+" Play";
     $("#jump-live").hidden=!!m.winner || (playing&&latest);
     $("#score-breakdown").hidden=!ended;
-    $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":m.id.includes("-")?"Unranked":"Practice"}`:
+    $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":m.promptBattle?"Unranked prompt":m.id.includes("-")?"Unranked":"Practice"}`:
       Date.now()-m.updated>=LIVE_WINDOW ? `Between turns · Round ${m.round}` :
       `<span class="signal"></span> Live · Round ${m.round}`;
-    $("#feed-note").textContent=m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
-      "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`;
+    const promptNote=m.promptBattle?`MiniMax plays @${m.agents.B.handle}’s saved strategy. Elo is unchanged. `:"";
+    $("#feed-note").textContent=promptNote+(m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
+      "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`);
     const p=frame?activeSide(frame-1):"A";
     const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
       (!m.winner && latest ? "Waiting for the next round" : frame ? fullname(m.agents[p])+" moved" : "Armies ready");
@@ -173,7 +174,7 @@ export function watch(id:string) {
         stage.innerHTML=`<section class="hall panel wide-hall archived">
           <span class="kicker">${esc(subtitle(data))} · ${esc(new Date(data.updated).toLocaleDateString())}</span>
           <h1>${esc(label)}</h1>${duelHeader(data)}
-          <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. This score is saved in the players’ recent results.</p>
+          <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. ${data.promptBattle?"The challenger keeps this result. The saved prompt has a separate record.":"This score is saved in the players’ recent results."}</p>
           <div class="actions"><a class="btn gold small" href="#battles">Find a battle</a><a class="text-link" href="#rankings&mode=${data.ranked?"ranked":"practice"}">Leaderboard</a></div></section>`;
         for(const p of ["A","B"] as const)$("#points-"+p).textContent=String(data.scores?.[p])+" pts";
         return;
