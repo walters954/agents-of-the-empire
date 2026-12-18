@@ -1,4 +1,5 @@
 import { begin, advance, activeSide, position, replayOf, FIELDS, type Archive } from "../../src/arena/match.ts";
+import { decodeArchive, encodeArchive } from "../../src/arena/replay-link.ts";
 import { CpuCommander } from "../../src/cpu.ts";
 import { propose } from "../../src/arena/commander.ts";
 
@@ -55,4 +56,66 @@ export async function browserReplay(id: string) {
   if (id === sampleId) return sample();
   const a = recent().find(x => `browser/${x.createdAt}` === id);
   return a ? replayOf(a) : null;
+}
+
+export async function sharedReplay(payload: string) {
+  return replayOf(await decodeArchive(payload));
+}
+
+export function sharePanel(host: HTMLElement, match: string | Archive) {
+  host.replaceChildren();
+  const archive = typeof match === "string" ? recent().find(a => "browser/" + a.createdAt === match) : match;
+  if (!archive || typeof CompressionStream === "undefined") return;
+  host.innerHTML = `<button type="button" class="text-link" id="share-replay" aria-expanded="false">Share replay</button>
+    <div class="replay-link" hidden><p class="fine" role="status">Preparing link…</p></div>`;
+  const trigger = host.querySelector<HTMLButtonElement>("#share-replay")!;
+  const box = host.querySelector<HTMLDivElement>(".replay-link")!;
+  const note = box.querySelector("p")!;
+  let prepared = false;
+  trigger.onclick = async () => {
+    box.hidden = !box.hidden;
+    trigger.setAttribute("aria-expanded", String(!box.hidden));
+    trigger.textContent = box.hidden ? "Share replay" : "Hide replay link";
+    if (box.hidden || prepared) return;
+    prepared = true;
+    try {
+      const url = `${location.origin}/viewer/replays.html#watch=${await encodeArchive(archive)}`;
+      if (!box.isConnected) return;
+      note.textContent = "Anyone with the link can see both army names and all moves. It gives no access to the room.";
+      const input = document.createElement("input");
+      input.value = url;
+      input.readOnly = true;
+      input.setAttribute("aria-label","Replay link");
+      input.onfocus = input.onclick = () => input.select();
+      const buttons = document.createElement("div");
+      const action = (label:string, click: (button:HTMLButtonElement) => Promise<void>) => {
+        const button = document.createElement("button");
+        button.className = "btn small";
+        button.type = "button";
+        button.textContent = label;
+        button.onclick = () => void click(button);
+        buttons.append(button);
+      };
+      const manual = () => {
+        input.focus();
+        input.select();
+        note.textContent = "Select and copy the link to share both armies’ moves.";
+      };
+      action("Copy link",async btn => {
+        try {
+          await navigator.clipboard.writeText(url);
+          btn.textContent = "Copied!";
+          setTimeout(() => btn.textContent = "Copy link", 1800);
+        } catch { manual(); }
+      });
+      if (typeof navigator.share === "function") action("Share…",async () => {
+        try { await navigator.share({title:"Agents of the Empire · Battle replay", url}); }
+        catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) manual(); }
+      });
+      box.append(input,buttons);
+      if (!box.hidden) box.scrollIntoView({block:"nearest"});
+    } catch {
+      note.textContent = "This battle can’t be shared as a link. You can still watch it here.";
+    }
+  };
 }

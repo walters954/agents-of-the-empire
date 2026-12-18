@@ -3,7 +3,7 @@ import { VECTOR } from "../art/vector.js";
 import { TABLETOP } from "../art/tabletop.js";
 import { sfx } from "../sound.js";
 import { RULES, type PlayerId } from "../../src/rules.ts";
-import { visibleSet, type Action, type GameState, type Pos } from "../../src/sim.ts";
+import { path, visibleSet, type Action, type GameState, type Pos } from "../../src/sim.ts";
 import type { Field } from "../../src/arena/match.ts";
 import { $, prefs } from "./ui.ts";
 import { actionTitle, cellName, info, keyOf, maxHp, pieces, pointOf, type Piece } from "./tiles.ts";
@@ -59,6 +59,7 @@ function text(g: CanvasRenderingContext2D, value: string, x: number, y: number, 
 
 interface Motion {
   from: Map<string,Piece>;
+  routes: Map<string,Pos[]>;
   begin: number;
   duration: number;
   attacks: Map<string,string>;
@@ -79,6 +80,7 @@ export class Board {
   private timer = 0;
   private focus = 0;
   private hovered = -1;
+  private trail: Pos[] = [];
   private vision = new Set<string>();
   private labels: string[] = [];
 
@@ -118,20 +120,33 @@ export class Board {
   }
 
   private focusOn(index: number) {
+    if (this.focus === index) return;
     this.cells[this.focus].tabIndex = -1;
     this.focus = index;
     this.cells[this.focus].tabIndex = 0;
   }
+  focusSelected() {
+    const f = this.current;
+    const selected = f && pieces(f.game).find(u => u.id === f.selected);
+    if (selected) this.focusOn(keyOf(selected));
+    this.cells[this.focus].focus({preventScroll:true});
+  }
   private hover(i: number) {
     this.hovered = i;
     if (!this.current) return;
+    this.trail = [];
+    const move = this.current.targets.get(i);
+    if (move?.type === "move") {
+      const from = this.current.game.units.find(u => u.id === move.unit_id);
+      if (from) this.trail = [from, ...(path(this.current.game,from,move) ?? [])];
+    }
     const tip = $("#tile-tip");
     if (!tip) return;
     tip.hidden = i < 0;
     if (i >= 0) {
       tip.textContent = this.labels[i];
       const {x,y} = pointOf(i);
-      tip.style.left = `${Math.max(27, Math.min(73,x*10+5))}%`;
+      tip.style.setProperty("--column",`${x*10+5}%`);
       tip.style.top = `${y === 0 ? 12 : y*10-1}%`;
       tip.classList.toggle("below",y === 0);
     }
@@ -153,19 +168,26 @@ export class Board {
     const { game, selected, side, canAct, targets } = frame;
     this.vision = visibleSet(game,side);
     const occupants = new Map(pieces(game).map(p => [keyOf(p),p]));
+    const attacker = game.units.find(u => u.id === selected);
     this.cells.forEach((b,i) => {
       const at = pointOf(i), unit = occupants.get(i), action = targets.get(i);
       const node = game.ore.find(o => keyOf(o) === i);
       const description = unit ? `${sides(unit.owner)} ${info(unit)}${unit.owner === side && unit.acted ? " · Acted" : ""}` :
         node ? `${node.amount} ore left` : game.walls.some(w => keyOf(w) === i) ? "Rock · impassable" :
           !frame.reveal && !this.vision.has(xy(at)) ? "Fog of war" : "Empty ground";
-      const name = `${cellName(at)} · ${description}${action ? " · " + actionTitle(action) : ""}`;
+      let intent = action ? actionTitle(action) : "";
+      if (action?.type === "attack" && unit && attacker) {
+        const damage = RULES.units[attacker.kind].atk;
+        intent = damage >= unit.hp ? "Lethal attack" : `Attack for ${damage}`;
+      }
+      const name = `${cellName(at)} · ${description}${intent ? " · " + intent : ""}`;
       if (this.labels[i] !== name) {
         b.setAttribute("aria-label", name);
         this.labels[i] = name;
       }
       b.classList.toggle("active-cell", !!action || !!unit || !!node);
-      b.setAttribute("aria-pressed", String(!!unit && unit.id === selected));
+      const pressed = String(!!unit && unit.id === selected);
+      if (b.getAttribute("aria-pressed") !== pressed) b.setAttribute("aria-pressed", pressed);
       if (canAct && selected && selected === unit?.id && !this.cells.includes(document.activeElement as HTMLButtonElement)) this.focusOn(i);
     });
     if (animate && previous && previous.game !== game) this.transition(previous.game,game);
@@ -203,7 +225,16 @@ export class Board {
     cancelAnimationFrame(this.raf);
     this.motion = undefined;
     if (!prefs.motion) return;
-    this.motion = { from, attacks, gathered, slain, begin: performance.now(), duration: attacks.size || gathered.size ? 580 : 360 };
+    // Trace two-step moves around terrain using the same routes as the
+    // simulation. A poll may also reveal multiple turns at once.
+    const routes = new Map<string, Pos[]>();
+    for (const u of game.units) {
+      const old = from.get(u.id);
+      if (!old || keyOf(old) === keyOf(u)) continue;
+      const steps = path(before,old,u);
+      if (steps?.length === 2 && keyOf(steps[1]) === keyOf(u)) routes.set(u.id,[old,...steps]);
+    }
+    this.motion = { from, routes, attacks, gathered, slain, begin: performance.now(), duration: attacks.size || gathered.size ? 580 : 360 };
     const tick = (time: number) => {
       this.paint(time);
       if (this.motion) this.raf = requestAnimationFrame(tick);
@@ -277,6 +308,23 @@ export class Board {
       }
     }
 
+    if (this.trail.length > 1) {
+      g.save();
+      g.lineJoin = "round";
+      g.beginPath();
+      for (const [i,q] of this.trail.entries()) {
+        const x = (q.x+.5)*c, y = (q.y+.5)*c;
+        if (i === 0) g.moveTo(x,y);
+        else g.lineTo(x,y);
+      }
+      g.strokeStyle = "#0f283c99"; g.lineWidth = 6; g.stroke();
+      g.strokeStyle = "#fff8b0"; g.lineWidth = 3; g.setLineDash([6,5]);
+      g.lineDashOffset = -(clock / 44) % 11;
+      g.stroke();
+      g.restore();
+      const end = this.trail.at(-1)!;
+      bracket(g,end.x*c,end.y*c,"#fff8b0",7);
+    }
     const all = pieces(game);
     for (const u of [...game.buildings,...game.units]) {
       const own = u.owner === side, highlight = selected === u.id;
@@ -287,10 +335,15 @@ export class Board {
       const gone = motion?.attacks.get(u.id);
       const victim = gone && motion?.from.get(gone);
       const strike = victim && t < .55 ? Math.sin(t/.55*Math.PI)*c*.27 : 0;
-      const x = (moving ? old.x+(u.x-old.x)*step : u.x)*c + (victim ? strike*Math.sign(victim.x-u.x) : 0);
-      const y = (moving ? old.y+(u.y-old.y)*step : u.y)*c + (victim ? strike*Math.sign(victim.y-u.y) : 0);
+      const route = motion?.routes.get(u.id);
+      const segment = route && step >= .5 ? 1 : 0;
+      const start = route?.[segment] ?? (moving ? old : u);
+      const finish = route?.[segment+1] ?? u;
+      const progress = route ? step*2 - segment : step;
+      const x = (start.x+(finish.x-start.x)*progress)*c + (victim ? strike*Math.sign(victim.x-u.x) : 0);
+      const y = (start.y+(finish.y-start.y)*progress)*c + (victim ? strike*Math.sign(victim.y-u.y) : 0);
       const life = u.hp/maxHp(u);
-      const face = victim ? Math.sign(victim.x-u.x) : old ? Math.sign(u.x-old.x) : 0;
+      const face = victim ? Math.sign(victim.x-u.x) : Math.sign(finish.x-start.x);
       const hop = moving ? Math.abs(Math.sin(step*Math.PI*2))*5 : 0;
       const alpha = (half ? .77 : 1) * (motion && !old ? step : 1);
       if (highlight) {

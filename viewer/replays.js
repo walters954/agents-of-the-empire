@@ -4,7 +4,7 @@ import { PIXEL } from "/viewer/art/pixel.js";
 import { VECTOR } from "/viewer/art/vector.js";
 import { TABLETOP } from "/viewer/art/tabletop.js";
 import { REALM } from "/viewer/art/realm.js";
-import { browserList, browserReplay, sampleId } from "/archive.js";
+import { browserList, browserReplay, sampleId, sharedReplay, sharePanel } from "/archive.js";
 
 const read = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k,v) => { try { localStorage.setItem(k,v); } catch { /* Private browsing */ } };
@@ -13,7 +13,9 @@ let style = Object.hasOwn(SKINS, read("style")) ? read("style") : "pixel";
 const skin = () => SKINS[style];
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.hash.slice(1));
-let local = false, requested = params.get("match"), loadCount = 0;
+const watch = params.get("watch");
+let shared = null;
+let local = false, requested = watch ? "shared" : params.get("match"), loadCount = 0;
 let endTimer = 0, introTimer = 0;
 let story = [], stats = null, introShown = null, endClosed = false, announceTimer = 0;
 const refreshStory = () => { story = matchEvents(replay); stats = matchStats(replay); };
@@ -26,7 +28,8 @@ let follow = read("follow") !== "0" && !requested;
 let pov = ["A","B"].includes(params.get("pov")) ? params.get("pov") : "";
 function updateAddress() {
   const qs = new URLSearchParams();
-  if (current && (requested || current.startsWith("browser/"))) qs.set("match",current);
+  if (current === "shared" && shared) qs.set("watch",watch);
+  else if (current && (requested || current.startsWith("browser/"))) qs.set("match",current);
   if (pov) qs.set("pov",pov);
   history.replaceState(null, "", location.pathname + (qs.size ? "#" + qs : ""));
 }
@@ -64,6 +67,7 @@ async function refreshList() {
   const opt = (m, text) => `<option value="${esc(m.file)}">${esc(text)}</option>`;
   const live = list.live.filter((m) => !m.finished), ended = list.live.filter((m) => m.finished);
   $("file").innerHTML =
+    (shared ? opt({file:"shared"}, "Shared battle · " + names(shared)) : "") +
     (live.length ? `<optgroup label="Running now">${live.map((m) => opt(m, `${m.stale ? "(stopped) " : "● "}${names(m)} · round ${m.round}${m.maxTurns ? "/" + m.maxTurns : ""}`)).join("")}</optgroup>` : "") +
     (ended.length ? `<optgroup label="Just finished">${ended.map((m) => opt(m, `${names(m)} · ${outcome(m)} · ${clock(m.updatedAt)}`)).join("")}</optgroup>` : "") +
     `<optgroup label="This browser">${browser.map(m => opt(m,m.file === sampleId ? "Demo battle · " + names(m) : `${names(m)} · ${m.title} · ${day(m.createdAt)} ${clock(m.createdAt)}`)).join("")}</optgroup>` +
@@ -93,6 +97,7 @@ function renderNowPlaying() {
   for (const el of document.querySelectorAll(".np")) el.onclick = () => load(el.dataset.file, { manual: true });
 }
 async function fetchReplay(name) {
+  if (name === "shared") return shared;
   if (name === sampleId || name.startsWith("browser/")) return browserReplay(name);
   if (!local || !/^(?:live\/)?[\w.-]+\.json$/.test(name)) return null;
   const result = await fetch(`/replays/${name}`, { cache: "no-store" });
@@ -120,6 +125,9 @@ async function load(name, { manual = false } = {}) {
   prevShown = -2;
   updateAddress();
   replay = next;
+  sharePanel($("replay-share"), name);
+  $("save-note").textContent = name === "shared" ? "This replay comes from your link. It isn’t saved to this browser." :
+    "Your last 12 matches are saved in this browser.";
   $("file").value = name;
   $("title").textContent = replay.title ?? "";
   endClosed = false;
@@ -152,6 +160,7 @@ function setFollow(on) {
 }
 async function start() {
   $("follow").checked = follow;
+  if (watch) shared = await sharedReplay(watch).catch(() => null);
   try {
     const r = await fetch("/api/arena", {cache:"no-store",signal:AbortSignal.timeout(4000)});
     local = r.ok && (await r.json()).local === true;
@@ -160,11 +169,21 @@ async function start() {
   await refreshList();
   if (requested) await load(requested);
   if (!current) {
+    const missing = requested;
     requested = null;
     const saved = browserList().find(b => b.file !== sampleId);
     const pick = running()[0] ?? saved ?? list.live[0] ?? list.saved[0];
-    await load(pick?.file ?? sampleId);
+    await load(missing ? sampleId : pick?.file ?? sampleId);
     if (!current) await load(sampleId);
+    if (missing) {
+      const note = missing === "shared" ? "That replay link was incomplete or invalid." : "That game isn’t saved in this browser.";
+      $("save-note").textContent = note + " Showing the demo.";
+      const warning = document.createElement("p");
+      warning.className = "replay-warning";
+      warning.setAttribute("role","alert");
+      warning.textContent = note + " Showing the demo.";
+      document.querySelector("header").after(warning);
+    }
   }
   if (local) setInterval(() => { if (!document.hidden) refreshList().catch(() => {}); }, 2000);
   window.addEventListener("storage", () => refreshList().catch(() => {}));
@@ -412,7 +431,7 @@ function showIntro() {
     <h3>${esc(sideName(replay,p))}</h3><div class="seat">${esc(seatLabel(p))}</div></div>`;
   const max = replay.maxTurns ?? replay.rules?.maxTurns ?? 40;
   const live = replay.finished === false;
-  $("intro").innerHTML = `<div class="eyebrow">${current === sampleId ? "Demo battle" : live ? "Live match" : "Match replay"} · ${max} rounds</div>
+  $("intro").innerHTML = `<div class="eyebrow">${current === sampleId ? "Demo battle" : current === "shared" ? "Shared battle" : live ? "Live match" : "Match replay"} · ${max} round${max === 1 ? "" : "s"}</div>
     <h2>${esc(replay.title || "Agents of the Empire")}</h2>
     <div class="vs">${card("A")}<div class="vsword">VS</div>${card("B")}</div>
     <button class="btn gold" id="introgo">${live ? "Watch live" : "Play match"}</button>
@@ -543,4 +562,7 @@ document.onkeydown = e => {
   } else return;
   e.preventDefault();
 };
+// Replacing state for the playback controls is silent. A real link navigation
+// in this same tab should load the newly selected recording.
+window.addEventListener("hashchange", () => location.reload());
 start();

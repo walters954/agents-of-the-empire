@@ -20,8 +20,8 @@
 #tiles button { display: block; cursor: default; touch-action: manipulation; }
 #tiles button:focus-visible { outline-offset: -2px; outline-width: 2px; }
 #tiles .active-cell { cursor: pointer; }
-#tile-tip { position: absolute; transform: translate(-50%,-100%); padding: 5px 9px; font-weight: 600; background: #0d1232ef; border: 1px solid #a8b2c9; border-radius: 4px; color: #fff3d1; pointer-events: none; font-size: 13px; white-space: nowrap; max-width: 85%; overflow: hidden; text-overflow: ellipsis; opacity: 0; animation: appear .16s .34s forwards; }
-#tile-tip.below { transform: translate(-50%,0); }
+#tile-tip { position: absolute; left: var(--column); transform: translate(calc(0% - var(--column)),-100%); padding: 5px 9px; font-weight: 600; background: #0d1232ef; border: 1px solid #a8b2c9; border-radius: 4px; color: #fff3d1; pointer-events: none; font-size: 13px; white-space: nowrap; max-width: 85%; overflow: hidden; text-overflow: ellipsis; opacity: 0; animation: appear .16s .34s forwards; }
+#tile-tip.below { transform: translate(calc(0% - var(--column)),0); }
 @keyframes appear { to { opacity: 1; } }
 .map-frame > i { position: absolute; transform: rotate(45deg); width: 17px; height: 17px; background: #c47432; border: 3px solid #ffe496; box-shadow: 0 0 0 2px #4b2f38,0 0 0 4px #111429, inset 3px 3px #ffa946; pointer-events: none; }
 .map-frame > i:nth-of-type(odd) { left: -6px; }
@@ -108,6 +108,18 @@
 #copy-code:hover { border-color: var(--gold); }
 #copy-code .icon { opacity: .8; }
 .invite-actions { display: flex; gap: 9px; }
+.invite-actions .btn { padding-inline: 10px; }
+.invite-actions .btn:not(.full) { flex: 0 0 48px; }
+.scan-invite { text-align: center; }
+.scan-invite h3 { color: var(--gold); font-size: 38px; margin-bottom: 6px; letter-spacing: .07em; }
+#qr-image { margin: 20px auto; width: min(270px,100%,54dvh); }
+#qr-image svg { display: block; width: 100%; shape-rendering: crispEdges; border-radius: 5px; }
+@media (max-width: 410px) {
+  .invite-actions { gap: 6px; }
+  .invite-actions .btn { font-size: 22px; padding-inline: 4px; gap: 5px; }
+  .invite-actions .btn:not(.full) { flex-basis: 42px; }
+  #copy-link .icon { display: none; }
+}
 .handover h2 { color: var(--team); margin-top: 15px; overflow-wrap: anywhere; }
 .handover p { margin: 18px auto 26px; font-size: 15px; }
 .menu-stack { display: grid; gap: 13px; margin: 22px 0; }
@@ -359,8 +371,31 @@
   .piece-summary > div { display: block; }
 }
 
-.planned { color: #94eab8; font-size: 13px; display: flex; align-items: center; gap: 7px; }
+.command-bar { display: flex; gap: 7px; }
+.command-bar .driver { flex: 1; min-width: 0; }
+.command-bar:has(.planned) .driver small { display: none; }
+.planned { color: #9ef5c4; border-color: #407575; background: #173744; gap: 5px; padding-inline: 8px; }
+.plan-review[open] { display: grid; gap: 14px; }
+.plan-review .dialog-head { margin-bottom: 2px; }
+.plan-totals, .plan-totals span { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+.plan-totals { color: var(--muted); font-size: 14px; }
+.plan-totals b { color: var(--gold); }
+.plan-list { list-style: none; padding: 0; margin: 0; }
+.plan-list li { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-block-start: 1px solid var(--line); }
+.plan-list li:last-child { border-block-end: 1px solid var(--line); }
+.plan-list li > span { color: var(--gold); font: 26px var(--face); text-align: center; }
+.plan-list small { display: block; color: var(--muted); }
+.plan-list .chip { min-height: 38px; }
+@media (max-width: 380px), (max-height: 500px) {
+  .plan-list li { gap: 5px; font-size: 13px; grid-template-columns: 15px 1fr auto; }
+  .plan-list .chip { padding-inline: 7px; }
+  .plan-totals { font-size: 12px; }
+}
+@media (min-width: 760px) and (max-width: 1199px), (orientation:landscape) and (max-height: 650px) {
+  .command-bar:has(.planned) .driver .i-helm, .planned .i-check { display: none; }
+  .planned { padding-inline: 5px; font-size: 11px; }
+}
 .spectator { color: #a8c9f8; padding-top: 9px; border-top: 1px solid #526da266; }
 @media (max-width:1000px), (max-height:690px) {
-  .planned, .spectator { display: none; }
+  .spectator { display: none; }
 }

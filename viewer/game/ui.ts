@@ -159,13 +159,18 @@ export function guide(page = 0) {
     ]],
     ["AI & friends", [
       ["sparkle", "Give a commander orders", "Choose a built-in strategy for free, or give an AI model a mission. Each order costs 1 command point. Gain 1 per turn, up to 3. You can take control mid-game."],
-      ["swords", "Challenge a friend", "Create a private room and send its code or invite link. Leave your tab open to retain your seat. Reload to reconnect. For one screen, choose Pass & play."],
+      ["swords", "Challenge a friend", "Create a private room. Share the link or room code, or have a friend scan your QR code. Leave your tab open to retain your seat. Reload to reconnect. For one screen, choose Pass & play."],
       ["scroll", "Bring your own model", "Use a personal API key for a compatible model. Choose the shared model when enabled. To play with your own local program, use the room CLI from the game source."],
     ]],
   ] as const;
   dialog("How to play", `<div class="segmented">${sections.map(([name], i) => `<button data-guide="${i}" aria-pressed="${i === page}">${name}</button>`).join("")}</div>
     <div class="guide-items">${sections[page][1].map(([pic, title, body]) =>
       `<section>${icon(pic, 30)}<div><h3>${title}</h3><p>${body}</p></div></section>`).join("")}</div>
+      ${page === 0 ? `<details class="key-guide"><summary>Keyboard controls</summary>
+        <dl>${[["Arrows", "Navigate the board"],["Enter","Select a piece or tile"],["N","Next ready unit"],["G","Gather ore"],
+            ["B","Build barracks"],["T","Train a unit"],["P","Review planned orders"],["U","Undo"],["E","End turn"],["Esc","Cancel or open the menu"]]
+          .map(([key,action])=>`<dt><kbd>${key}</kbd></dt><dd>${action}</dd>`).join("")}</dl>
+      </details>` : ""}
       <button id="guide-next" class="btn gold full">${page === 2 ? "Got it" : `Next ${icon("right",14)}`}</button>`, "guide");
   for (const b of modal.querySelectorAll<HTMLButtonElement>("[data-guide]")) b.onclick = () => guide(Number(b.dataset.guide));
   $("#guide-next").onclick = () => page < 2 ? guide(page + 1) : modal.close();

@@ -2,7 +2,7 @@
 
 A turn-based strategy game for humans and AI commanders. Gather ore, build barracks and defend your keep on a 10×10 battlefield. Play for free, hand command to a model, or bring an agent you wrote yourself.
 
-[**Play Agents of the Empire**](https://agents-of-the-empire.vercel.app/) · [Invite a friend](https://agents-of-the-empire.vercel.app/#host) · [Watch a battle](https://agents-of-the-empire.vercel.app/viewer/replays.html)
+[**Play Agents of the Empire**](https://agents-of-the-empire.vercel.app/) · [Invite a friend](https://agents-of-the-empire.vercel.app/#host) · [Watch a battle](https://agents-of-the-empire.vercel.app/viewer/replays.html#match=sample)
 
 ## Play locally
 
@@ -18,15 +18,15 @@ Open [the game](http://127.0.0.1:5173/). No account or key is required for manua
 | Mode | What to do |
 |---|---|
 | Single Player | Name your armies, choose control for each, and pick a map and round limit. For a first game, try Manual against Easy on Crown Valley. |
-| Multiplayer | Create a private room and send a friend the invite link or eight-character code. Both players choose their own controls. A rematch swaps starting sides. |
+| Multiplayer | Create a private room and share the link, show a QR code, or send an eight-character code. Both players choose their own controls. A rematch swaps starting sides. |
 | Pass & Play | Share one device and pass it over at the handoff screen. Each commander gets their own view. |
-| Replays | Watch the demo or your last 12 finished matches in this browser. Step through either commander’s perspective or the whole field. |
+| Replays | Watch the demo or your last 12 finished matches in this browser. Step through either commander’s perspective or the whole field. **Share replay** creates a link for a finished game, including both army names and all moves. |
 
-Your first worker is already selected. Click the gold crystal or **Gather**. Both workers can gather in the first turn. Keep 15 ore for a barracks or train more workers at the HQ. Green markers show ready pieces. Select a dotted tile to move, a red target to attack, or a highlighted building site to build. **Auto-fill** proposes unused orders using the free CPU. **Undo** works until you submit the turn.
+Your first worker is already selected. Click the gold crystal or **Gather**. Both workers can gather in the first turn. Keep 15 ore for a barracks or train more workers at the HQ. Green markers show ready pieces. Select a dotted tile to move, a red target to attack, or a highlighted building site to build. **Auto-fill** proposes unused orders using the free CPU. Select the **planned** count to review or rewind to any order. **Undo** works until you submit the turn.
 
 Destroy the enemy HQ to win. At the round limit the higher score wins, counting twice the HQ’s remaining HP plus ore and the value of surviving units and barracks. Both players take a turn per round. The first move alternates, so a side sometimes acts twice in succession.
 
-**Keyboard** Use the arrow keys and Enter on the board, N to cycle units, G to gather, B to build, T to train, U to undo, E to end the turn, and Escape to cancel building or open the menu.
+**Keyboard** Use the arrow keys and Enter on the board, N to cycle units, G to gather, B to build, T to train, P to review your orders, U or Ctrl/Cmd+Z to undo, E to end the turn, and Escape to cancel building or open the menu.
 
 ### Commanders and models
 

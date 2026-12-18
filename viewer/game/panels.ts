@@ -6,7 +6,7 @@ import { $, esc, iconBtn, soundButton, dialog, modal, toast } from "./ui.ts";
 import { icon } from "./icons.ts";
 import { cliInvite, portrait } from "./lobby.ts";
 import { description, type Driver } from "./commander.ts";
-import { canGather, cellName, label, maxHp, readyUnits, type Piece } from "./tiles.ts";
+import { actionTitle, canGather, cellName, label, maxHp, pieces, readyUnits, type Piece } from "./tiles.ts";
 import type { Session } from "./session.ts";
 import { pieceArt } from "./board.ts";
 
@@ -144,16 +144,43 @@ export function selection(s: GameState, me: PlayerId, selected: Piece | undefine
   if (u && $("#piece-icon")) pieceArt($("#piece-icon"),u);
 }
 
-export function directPanel(actions: number, done: boolean) {
-  return `<div id="selection"></div>
+export function directPanel(bar: string, actions: number, done: boolean) {
+  const preview = actions ? `<button id="review" class="planned chip" title="Review orders (P)"
+    aria-label="Review ${actions} planned order${actions === 1 ? "" : "s"}">${icon("check",13)}
+    <span>${actions} planned</span>${icon("right",10)}</button>` : "";
+  return `<div class="command-bar">${bar}${preview}</div>
+    <div id="selection"></div>
     <div class="commit">
-      ${actions ? `<div class="planned">${icon("check",15)} ${actions} order${actions === 1 ? "" : "s"} planned</div>` : ""}
       <div class="support">
         <button class="btn small" id="undo" ${actions ? "" : "disabled"} title="Undo last order (U)">${icon("undo")} Undo</button>
         <button class="btn small" id="assist" ${done ? "disabled" : ""} title="Let a free commander plan unused actions">${icon("sparkle")} Auto-fill</button>
       </div>
       <button id="end" class="btn gold full">${done ? "Claim victory" : "End turn"} ${icon("right",16)}</button>
     </div>`;
+}
+
+export function reviewPlan(actions: Action[], before: GameState, after: GameState, me: PlayerId, rewind: (count:number) => void) {
+  const byId = new Map(pieces(before).map(u => [u.id,u]));
+  const ready = readyUnits(after,me).length;
+  const rows = actions.map((a, i) => {
+    const u = byId.get(a.type === "train" ? a.building_id : a.unit_id);
+    const name = u ? `${label[u.kind]} · ${cellName(u)}` : "Order";
+    const dest = a.type === "attack" ? byId.get(a.target_id) : a.type === "move" || a.type === "build_barracks" ? a : null;
+    const detail = actionTitle(a) + (dest ? ` ${a.type === "move" ? "to" : "at"} ${cellName(dest)}` : "");
+    const count = actions.length-i;
+    return `<li><span>${i+1}</span><div><small>${esc(name)}</small><b>${esc(detail)}</b></div>
+      <button class="chip" data-rewind="${i}" aria-label="Undo from order ${i+1}">${icon("undo",14)} Undo ${count}</button></li>`;
+  });
+  dialog("Planned orders", `<div class="plan-totals">
+    <span>${icon("ore")} Ore <b>${before.players[me].ore} → ${after.players[me].ore}</b></span>
+    <span>${ready} unit${ready === 1 ? "" : "s"} ready</span>
+    </div><ol class="plan-list">${rows.join("")}</ol>
+    <p class="fine">Undo removes that order and all orders below it. Your plan stays private until you end the turn.</p>
+    <button class="btn gold full" id="keep-plan">Return to battle</button>`,"plan-review");
+  $("#keep-plan").onclick = () => modal.close();
+  for (const button of modal.querySelectorAll<HTMLButtonElement>("[data-rewind]")) {
+    button.onclick = () => { modal.close(); rewind(Number(button.dataset.rewind)); };
+  }
 }
 
 export function driveBar(d: Driver, enabled: boolean) {
@@ -185,14 +212,13 @@ export function automated(d: Driver, cp: number, auto: boolean, order: string, n
 export function invitePanel(code: string, name: string) {
   const url = `${location.origin}/#room=${code}`;
   const local = ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
-  const copy = async (value: string, button: HTMLElement) => {
+  const copy = async (value: string, message: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      const before = button.innerHTML;
-      button.textContent = "Copied!";
-      window.setTimeout(() => button.innerHTML = before,1500);
+      toast(message, 1900);
     } catch {
       const input = $<HTMLInputElement>("#invite-fallback");
+      if (!input) return;
       input.hidden = false; input.value = value; input.focus(); input.select();
       toast("Select and copy the invitation.");
     }
@@ -206,15 +232,33 @@ export function invitePanel(code: string, name: string) {
     <p class="fine">${esc(name)}, send your friend this code or an invite link.</p>
     <button id="copy-code" title="Copy room code" aria-label="Copy room code">${prettyCode(code)} ${icon("copy",24)}</button>
     <div class="invite-actions"><button id="copy-link" class="btn gold full">${icon("copy")} Copy invite link</button>
+    ${local ? "" : `<button id="qr" class="btn" aria-label="Show invite QR code" title="Show invite QR code">${icon("qr")}</button>`}
     ${typeof navigator.share === "function" ? `<button id="share" class="btn" aria-label="Share invite" title="Share invite">${icon("share")}</button>` : ""}</div>
     <input id="invite-fallback" aria-label="Invite to copy" readonly hidden>
     <p class="fine">${local ? "Local server · open the link in a separate browser or tab on this computer." : "Keep this tab open. Your seat will reconnect here after a refresh."}</p>
     <p id="room-connection" class="error" role="status" hidden></p>
     ${cliInvite(code)}
     <button class="text-link" id="abandon">Close room</button></div>`;
-  $("#copy-code").onclick = () => void copy(prettyCode(code),$("#copy-code"));
-  $("#copy-link").onclick = () => void copy(url,$("#copy-link"));
-  if ($("#share")) $("#share").onclick = () => navigator.share({title: "Agents of the Empire", url}).catch(() => {});
+  $("#copy-code").onclick = () => void copy(prettyCode(code),"Room code copied");
+  $("#copy-link").onclick = () => void copy(url,"Invite link copied");
+  if ($("#share")) $("#share").onclick = () => navigator.share({ title: "Agents of the Empire", url }).catch(e => {
+    if (e.name !== "AbortError") void copy(url,"Invite link copied");
+  });
+  if ($("#qr")) $("#qr").onclick = async () => {
+    dialog("Scan to join", `<div id="qr-image" role="img" aria-label="QR code to join room ${prettyCode(code)}">Preparing invite…</div>
+      <h3>${prettyCode(code)}</h3><p class="fine">Have your opponent scan this code with their phone camera.</p>`, "scan-invite");
+    const image = $("#qr-image");
+    try {
+      // Render locally so the private invitation never goes to a QR service.
+      const qr = (await import("qrcode-generator")).default(0, "M");
+      if (!image.isConnected) return;
+      qr.addData(url);
+      qr.make();
+      image.innerHTML = qr.createSvgTag({ cellSize: 6, scalable: true });
+    } catch {
+      image.textContent = "QR unavailable. Share the room code below.";
+    }
+  };
 }
 
 export function handover(p: PlayerId, name: string, fn: () => void) {

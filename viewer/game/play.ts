@@ -183,6 +183,8 @@ class Match {
 
   private render(animate = false) {
     if (!this.board || this.stopped) return;
+    const focus = document.activeElement;
+    const refocus = focus instanceof HTMLElement && focus.matches(":focus-visible") && focus.closest("#command");
     const me = this.me, game = this.game;
     const end = !!this.pos.game.winner;
     const name = this.s.names[this.actor];
@@ -240,7 +242,7 @@ class Match {
       if ($("#stop-model")) $("#stop-model").onclick = () => this.model?.abort();
       if ($("#pause")) $("#pause").onclick = () => { this.auto = false; this.render(); this.schedule(); };
     } else if (this.manual) {
-      el.innerHTML = bar + panel.directPanel(this.actions.length, !!game.winner);
+      el.innerHTML = panel.directPanel(bar, this.actions.length, !!game.winner);
       panel.selection(game,me,this.unit,this.legal,this.building,this.hint);
       this.bindActions();
     } else {
@@ -248,6 +250,14 @@ class Match {
       this.bindOrders();
     }
     $("#switch").onclick = () => this.edit(me);
+    // The command panel is replaced as the selection changes. Leave a
+    // keyboard player on the same control or focus the next ready piece.
+    if (refocus && !modal.open) {
+      const next = focus.id ? document.getElementById(focus.id) :
+        [...el.querySelectorAll<HTMLElement>("[data-order]")].find(b => b.dataset.order === focus.dataset.order);
+      if (next && !next.matches(":disabled")) next.focus({ preventScroll:true });
+      else if (this.manual) this.board.focusSelected();
+    }
   }
 
   private bindActions() {
@@ -258,6 +268,9 @@ class Match {
     if ($("#build")) $("#build").onclick = () => { this.building = true; this.render(); };
     if ($("#cancel-build")) $("#cancel-build").onclick = () => { this.building = false; this.render(); };
     $("#assist").onclick = () => void this.assist();
+    if ($("#review")) $("#review").onclick = () => {
+      panel.reviewPlan(this.actions, this.pos.game, this.game, this.me, n => this.rewind(n));
+    };
     $("#end").onclick = () => this.commit();
     $("#undo").onclick = () => this.undo();
   }
@@ -349,11 +362,18 @@ class Match {
   private undo() {
     const point = this.undoPoints.pop();
     if (!point) return;
+    this.rewind(point.count, point.selected);
+  }
+  private rewind(count: number, selection?: string) {
+    const first = this.actions[count];
+    if (!first || !this.manual) return;
+    this.undoPoints = this.undoPoints.filter(point => point.count < count);
     this.game = structuredClone(this.pos.game);
-    this.actions.length = point.count;
+    this.actions.length = count;
     for (const a of this.actions) applyAction(this.game,this.me,a);
     this.building = false;
-    this.selected = point.selected;
+    this.hint = "";
+    this.selected = selection ?? (first.type === "train" ? first.building_id : first.unit_id);
     this.render();
   }
 
@@ -645,15 +665,23 @@ class Match {
   }
 
   private keys = (e: KeyboardEvent) => {
-    if (modal.open || e.repeat || e.altKey || e.metaKey || e.ctrlKey || /INPUT|TEXTAREA|SELECT/.test((e.target as Element).tagName)) return;
+    if (modal.open || e.repeat || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as Element).tagName)) return;
     if (!this.board) return;
+    if (e.metaKey || e.ctrlKey) {
+      if (this.manual && !e.shiftKey && e.key.toLowerCase() === "z" && this.undoPoints.length) {
+        e.preventDefault();
+        this.undo();
+      }
+      return;
+    }
     if (e.key === "Escape") {
       if (this.building) { this.building = false; this.render(); }
       else this.menu();
     } else if (this.manual) {
       switch (e.key.toLowerCase()) {
         case "u": this.undo(); break;
-        case "n": this.cycle(); break;
+        case "p": $("#review")?.click(); break;
+        case "n": this.cycle(); this.board.focusSelected(); break;
         case "g": $("#gather")?.click(); break;
         case "b": $("#build")?.click(); break;
         case "t": $("#train")?.click(); break;

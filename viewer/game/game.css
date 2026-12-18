@@ -173,3 +173,18 @@ textarea { resize: vertical; }
   .tool.labelled span { display: none; }
 }
 .resume-actions { margin-top: 20px; display: flex; gap: 12px; }
+
+.key-guide { margin: 0 0 18px; }
+.key-guide summary { color: var(--gold); font-weight: 650; cursor: pointer; }
+.key-guide dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 14px; }
+.key-guide dd { margin: 0; }
+.key-guide kbd { display: block; text-align: center; background: #101733; border: 1px solid #56628d; border-bottom-width: 3px; border-radius: 4px; padding: 1px 6px; font-size: 13px; }
+
+.share-box { min-width: 0; text-align: center; }
+.share-box:empty { display: none; }
+.share-box .text-link { font-size: 15px; color: var(--gold); min-height: 30px; }
+.replay-link { padding: 10px; background: #10162d; border: 1px solid #42537c; border-radius: 6px; }
+.replay-link input { display: block; width: 100%; margin: 9px 0; padding: 7px; font-size: 14px; }
+.replay-link > div { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.replay-link .btn { flex: auto; }
+.replay-warning { margin: 10px auto; color: var(--gold); text-align: center; font-size: 14px; }

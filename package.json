@@ -6,7 +6,7 @@
     "match": "node --import tsx src/match.ts",
     "room": "node --import tsx src/room.ts",
     "check:rooms": "node --import tsx test/check-rooms.ts",
-    "build": "node viewer/build.mjs",
+    "build": "npm run typecheck && node viewer/build.mjs",
     "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx viewer/serve.mjs",
     "start": "npm run dev",
     "view": "npm run dev",
@@ -24,7 +24,8 @@
     "@anthropic-ai/sdk": "^1.22.0",
     "@fontsource-variable/exo-2": "^5.3.1",
     "@fontsource/jersey-10": "^5.3.1",
-    "@vercel/blob": "^2.9.0"
+    "@vercel/blob": "^2.9.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

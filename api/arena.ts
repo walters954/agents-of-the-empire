@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 import { createApi } from "../src/server/api.ts";
 import { blobStore } from "../src/server/store.ts";
 

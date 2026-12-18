@@ -15,7 +15,7 @@ const host = process.env.HOST || "127.0.0.1";
 const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
 const api = createApi(new LocalStore(), loopback);
 const port = Number(process.env.PORT ?? 5173);
-const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8" };
+const types = { ".html": "text/html", ".json": "application/json", ".js": "text/javascript", ".svg": "image/svg+xml", ".css": "text/css", ".woff2": "font/woff2", ".webp": "image/webp", ".jpg": "image/jpeg", ".txt": "text/plain; charset=utf-8" };
 const replaysDir = join(root, "replays");
 const liveDir = join(replaysDir, "live");
 

@@ -7,6 +7,8 @@ import {
   type Field, type Options,
 } from "./arena/match.ts";
 import { newToken, prettyCode, normalizeCode, CODE, type RoomView } from "./arena/protocol.ts";
+import { encodeArchive, decodeArchive } from "./arena/replay-link.ts";
+import { deflateSync, inflateSync } from "node:zlib";
 import { createApi } from "./server/api.ts";
 import { LocalStore } from "./server/store.ts";
 import { hash } from "./server/rooms.ts";
@@ -205,8 +207,12 @@ for (const field of Object.keys(FIELDS) as Field[]) {
       assert.ok(log.every(a=>a.result.startsWith("ok")));
       assert.ok(b.turns.length<=50);
     }
-    const replay = replayOf({options:b.options,names:{A:"Blue",B:"Red"},controllers:{A:"Built-in",B:"Manual"},
-      winner:b.game.winner,reason:b.game.winReason!,createdAt:"",turns:b.turns});
+    const archive = {options:b.options,names:{A:"Blue",B:"Red"},controllers:{A:"Built-in",B:"Manual"},
+      winner:b.game.winner,reason:b.game.winReason!,createdAt:"",turns:b.turns};
+    const replay = replayOf(archive);
+    const encoded = await encodeArchive(archive);
+    assert.match(encoded,/^[\w-]+$/);
+    assert.deepEqual(await decodeArchive(encoded),archive);
     assert.equal(replay.frames.length,b.turns.length);
     assert.deepEqual(replay.frames.at(-1)!.state,snapshot(b.game));
     assert.deepEqual(replay.scores,{A:score(b.game,"A"),B:score(b.game,"B")});
@@ -214,3 +220,31 @@ for (const field of Object.keys(FIELDS) as Field[]) {
     assert.ok(replay.frames.some(f=>f.record.actions.some(x=>x.tool==="build_barracks")));
   });
 }
+
+test("replay links omit private data even if extra fields are present in an archive",async()=>{
+  const secret = "do-not-share-this";
+  const archive = {
+    names:{A:"Blue",B:"Général",secret}, controllers:{A:"Manual",B:"AI model",secret},
+    turns:[{ordered:true,actions:[{...gather,secret}],secret}], options:{...options,secret},
+    createdAt:secret, secret, winner:"A" as const, reason:"B resigned",
+  };
+  const encoded = await encodeArchive(archive);
+  const json = inflateSync(Buffer.from(encoded,"base64url")).toString("utf8");
+  assert.ok(!json.includes(secret));
+  const replay = await decodeArchive(encoded);
+  assert.equal(replay.names.B,"Général");
+  assert.equal(replay.winner,"A");
+  assert.equal(replay.reason,"B resigned");
+  assert.deepEqual(replay.turns,[{ordered:true,actions:[gather]}]);
+});
+
+test("replay links reject damaged, unfinished, oversized and illegal recordings",async()=>{
+  const base = { v:1, options,names:{A:"Blue",B:"Red"},controllers:{A:"Manual",B:"CLI"},turns:[],resigned:"A" };
+  const pack = (x:object) => deflateSync(JSON.stringify(x)).toString("base64url");
+  for(const input of [
+    "#bad", "x".repeat(24001),pack(base).slice(0,-5),pack({...base,padding:"a".repeat(270000)}),
+    pack({...base,names:{A:"<script>",B:"Valid"}}),pack({...base,controllers:{A:"Manual",B:"secret"}}),
+    pack({...base,resigned:null,winner:"A"}),pack({...base,turns:[{actions:[gather,gather]}]}),
+    pack({...base,turns:Array(31).fill(empty)}),pack({...base,turns:[{actions:[{type:"other"}]}]}),
+  ]) await assert.rejects(decodeArchive(input));
+});

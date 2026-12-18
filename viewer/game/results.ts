@@ -1,7 +1,7 @@
 import { type PlayerId } from "../../src/rules.ts";
 import { replayOf, type Archive } from "../../src/arena/match.ts";
 import { matchStats } from "../events.js";
-import { archiveLink } from "./archive.ts";
+import { archiveLink, sharePanel } from "./archive.ts";
 import { $, dialog, esc, modal } from "./ui.ts";
 import { icon } from "./icons.ts";
 import { portrait } from "./lobby.ts";
@@ -27,9 +27,11 @@ export function showResults(s: Session, a: Archive, me: PlayerId, saved: boolean
     <div class="menu-stack">
       <button id="rematch" class="btn gold" ${voted ? "disabled" : ""}>${icon("restart")} ${voted ? "Waiting for opponent…" : invited ? "Accept rematch" : "Rematch"}</button>
       ${saved ? `<a class="btn" href="${archiveLink("browser/" + a.createdAt)}">${icon("film")} Watch replay</a>` : ""}
+      <div class="share-box" id="result-share"></div>
     </div>
     <div class="between"><button id="final-board" class="text-link">View board</button>
     <a id="final-home" href="/" class="text-link">Main menu</a></div>`, "results");
   $("#final-board").onclick = () => modal.close();
   $("#rematch").onclick = rematch;
+  sharePanel($("#result-share"),a);
 }

@@ -131,6 +131,21 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
   }
   controls(me);
   if (isLocal) controls("B");
+  if (isJoin) {
+    const field = $<HTMLInputElement>("#code");
+    field.onpaste = e => {
+      const pasted = e.clipboardData?.getData("text/plain").trim();
+      if (!pasted) return;
+      try {
+        const link = new URL(pasted);
+        const value = normalizeCode(new URLSearchParams(link.hash.slice(1)).get("room") || "");
+        if (link.origin === location.origin && CODE.test(value)) {
+          e.preventDefault();
+          field.value = prettyCode(value);
+        }
+      } catch { /* Ordinary room code. Let the browser paste it. */ }
+    };
+  }
   if (!isJoin) {
     function switchMap(dir: number) {
       const fields = Object.keys(FIELDS) as Field[];

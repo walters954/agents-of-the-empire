@@ -36,6 +36,9 @@ test("title, help, audio, display settings and keyboard navigation",async ({page
   await page.keyboard.press("ArrowDown");
   await expect(page.locator("#single")).toBeFocused();
   await click(page,"#guide");
+  await click(page,".key-guide summary");
+  await expect(page.locator(".key-guide")).toContainText("Review planned orders");
+  await click(page,".key-guide summary");
   await click(page,"#guide-next");
   await expect(page.locator("#modal")).toContainText("Raise a barracks");
   await click(page,"#guide-next");
@@ -93,6 +96,46 @@ test("plan a move, undo, gather, train, undo a suggestion and resume after a rel
   await expect(page.locator("#modal")).toContainText("Skip your turn");
   await click(page,"#cancel");
   await expect(page.locator("#end")).toBeEnabled();
+});
+
+test("review and rewind a turn, including only part of an auto-fill, with keys or touch", async ({page})=>{
+  await page.goto("/#solo");
+  await click(page,"#begin");
+  await page.keyboard.press("n");
+  await expect(cell(page,"B3")).toBeFocused();
+  await page.keyboard.press("g");
+  await page.keyboard.press("g");
+  await page.keyboard.press("t");
+  await page.keyboard.press("p");
+  await expect(page.locator(".plan-list li")).toHaveCount(3);
+  await expect(page.locator(".plan-totals")).toContainText("10 → 9");
+  await click(page,'[data-rewind="1"]');
+  await expect(page.locator("#review")).toHaveAccessibleName("Review 1 planned order");
+  await expect(page.locator(".ore-count b")).toHaveText("12");
+  await expect(cell(page,"C2")).toHaveAttribute("aria-pressed","true");
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#review")).toHaveCount(0);
+  await expect(page.locator(".ore-count b")).toHaveText("10");
+  await page.setViewportSize({width:320,height:568});
+  await click(page,"#assist");
+  await click(page,"#review");
+  await assertFits(page);
+  await expect(page.locator(".plan-list li").nth(1)).toBeVisible();
+  await click(page,'[data-rewind="1"]');
+  await expect(page.locator("#review")).toContainText("1 planned");
+  await click(page,"#undo");
+  await expect(page.locator("#undo")).toBeDisabled();
+  await expect(page.locator(".ore-count b")).toHaveText("10");
+});
+
+test("an invitation link pastes into the code field without bringing along any other data",async ({page})=>{
+  await page.goto("/#join");
+  await page.locator("#code").evaluate(input=>{
+    const data = new DataTransfer();
+    data.setData("text/plain", location.origin + "/#room=ABCDEFGH&ignored=example");
+    input.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await expect(page.locator("#code")).toHaveValue("ABCD-EFGH");
 });
 
 test("pass and play conceals the first army and handles alternating initiative", async ({page})=>{
@@ -193,11 +236,16 @@ test("an invite joins two isolated browsers, survives refresh, rejects a third s
     await expect(host.locator("#copy-code")).toBeVisible();
     const invite = host.url();
     expect(invite).toMatch(/#room=[A-Z2-9]{8}$/);
+    if (new URL(invite).protocol === "https:") {
+      await click(host,"#qr");
+      await expect(host.locator("#qr-image svg")).toBeVisible();
+    }
     await guest.goto(invite);
     await guest.locator("#name-B").fill("Ash");
     await click(guest,"#begin");
     await expect(guest.locator("#dispatch")).toContainText("Enemy turn");
     await expect(host.locator("#teams")).toContainText("Ash");
+    await expect(host.locator("#modal")).not.toBeVisible();
     await expect(cell(host,"H9")).toHaveAccessibleName(/Fog of war/);
     await assertFits(guest);
     await third.goto(invite);
@@ -396,4 +444,44 @@ test("phone, tablet, laptop and large desktop all keep the battlefield and order
     await expect(page.locator("#field")).toBeInViewport({ratio:.94});
     if (height>=667) await expect(page.locator("#end")).toBeInViewport({ratio:.98,timeout:1500});
   }
+});
+
+test("a shared replay opens in a fresh browser, preserves point of view and never joins the room",async ({page,browser})=>{
+  await page.goto("/#pass");
+  await page.locator("#name-A").fill("Snow Guard");
+  await page.locator("#name-B").fill("Copper Army");
+  await click(page,"#begin");
+  await click(page,"#gather");
+  await click(page,"#end");
+  await click(page,"#reveal");
+  await click(page,"#gather");
+  await click(page,"#end");
+  await click(page,"#match-menu");
+  await click(page,"#resign");
+  await click(page,"#confirm");
+  await click(page,"#share-replay");
+  const link = await page.getByLabel("Replay link",{exact:true}).inputValue();
+  expect(link).toMatch(/\/viewer\/replays.html#watch=[\w-]+$/);
+  expect(link).not.toContain("#room");
+  const viewer = await browser.newPage({viewport:{width:390,height:844},reducedMotion:"reduce"});
+  const posts:string[] = [];
+  viewer.on("request",request=>{if(request.method()==="POST") posts.push(request.url());});
+  try {
+    await viewer.goto(link);
+    await expect(viewer.locator("#intro")).toContainText("Shared battle");
+    await expect(viewer.locator("#who")).toContainText("Snow Guard");
+    await expect(viewer.locator("#who")).toContainText("Copper Army");
+    await viewer.locator("#pov").selectOption("B");
+    expect(viewer.url()).toContain("#watch=");
+    await viewer.reload();
+    await expect(viewer.locator("#pov")).toHaveValue("B");
+    await click(viewer,"#introskip");
+    await expect(viewer.locator("#endscreen")).toContainText("Snow Guard wins");
+    await assertFits(viewer);
+    expect(await viewer.evaluate(()=>localStorage.getItem("empire:replays:v1"))).toBeNull();
+    expect(posts).toHaveLength(0);
+    await viewer.goto(link.slice(0,-8));
+    await expect(viewer.getByRole("alert")).toContainText("invalid");
+    await expect(viewer.locator("#intro")).toContainText("Demo battle");
+  } finally { await viewer.close(); }
 });
