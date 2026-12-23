@@ -6,7 +6,7 @@ import {
   HOSTED_MODEL, LIVE_WINDOW, REPLAY_LIFETIME, type Commander, type Identity, type MatchSummary,
 } from "../arena/league.ts";
 import { ApiError, ROOM_LIFETIME } from "../arena/protocol.ts";
-import { pgDirectory, pgStandings } from "./pg-public.ts";
+import { pgDirectory, pgBattles, pgResult, pgStandings } from "./pg-public.ts";
 import { insertMatch, saveMember, saveTicket, selectRegistry } from "./pg-registry.ts";
 import { directory, standings, type Member } from "./rankings.ts";
 import { hash } from "./rooms.ts";
@@ -197,6 +197,25 @@ test("Postgres public views match league rules and exclude private fields", {
     const later = await pgStandings(db,now+1);
     assert.equal(later.waiting,0);
     assert.deepEqual(later,{...standings(expected,now+1),privateActive:0});
+  });
+  await t.test("battle history keeps results after replays expire, marks no contests and pages",async()=>{
+    const page=await pgBattles(db,{});
+    assert.equal(page.total,3);
+    assert.deepEqual(page.matches.map(m=>[m.id,m.counted]),[[id(504),false],[id(502),true],[id(503),true]]);
+    assert.doesNotMatch(JSON.stringify(page),/private-canary|fingerprint|privateState/);
+    assert.deepEqual(await pgResult(db,id(503)),page.matches[2]);
+    assert.equal(await pgResult(db,id(500)),undefined);
+    assert.deepEqual((await pgBattles(db,{offset:30})).matches,[]);
+    await assert.rejects(pgBattles(db,{offset:-1}),e=>e instanceof ApiError && e.status===400);
+  });
+  await t.test("extended prompt battles remain visible past a week until their saved deadline", async()=>{
+    const old=battle(10,now-8*86400000);
+    const extended={...old,id:id(511),ranked:false,promptBattle:true as const,expiresAt:now+1};
+    await saveGames([old,extended]);
+    const paused=async(at:number)=>(await pgStandings(db,at)).paused.map(m=>m.id);
+    assert.ok(!(await paused(now)).includes(old.id));
+    assert.ok((await paused(now)).includes(extended.id));
+    assert.ok(!(await paused(now+1)).includes(extended.id));
   });
   await t.test("active, paused and recent results are independently ordered and bounded", async () => {
     await saveGames([

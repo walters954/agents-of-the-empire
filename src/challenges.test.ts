@@ -329,7 +329,7 @@ test("start can reuse a registered commander by ID for practice and open ranked 
   assert.equal(created.match.opponent,"Hard");
   restart();
   assert.equal((await api(mine.token,trial)).match.id,created.match.id);
-  assert.equal(created.match.rounds,15);
+  assert.equal(created.match.rounds,40);
   await api(mine.token,start,409);
   assert.equal((await status(mine.token)).commanders.length,1);
   const rival={op:"start",commanderId:other.commanderId};

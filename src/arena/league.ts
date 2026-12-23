@@ -17,16 +17,17 @@ export const ACCOUNT_KEY = /^emp_[a-f0-9]{64}$/;
 export const CLAIM_TTL = 15*60_000;
 export const CLAIM_CODE = /^[0-9A-F]{10}$/;
 export const normalizeClaim=(code:string)=>code.toUpperCase().replace(/[\s-]/g,"");
-// Freeze the limit when a match is created. Older games keep their own
-// options. Hard is a fixed benchmark, and MiniMax keeps its original budget.
+// Freeze the limit at pairing. Older games keep their own options.
 export const ROUNDS = 40;
-export const SHORT_ROUNDS = 15;
-// Activity is a display signal only. Unfinished battles cancel after 7 days.
+// Activity is a display signal only.
 export const LIVE_WINDOW = 5 * 60_000;
 export const ASYNC_QUEUE_TTL = 7 * 86_400_000;
 export const MATCH_TTL = 7 * 86_400_000;
-export const matchExpired = (m: { started: number; winner?: MatchSummary["winner"] }, now: number) =>
-  !m.winner && now - m.started >= MATCH_TTL;
+export const matchDeadline = (m: MatchInfo) => m.resident && m.residentStatus!=="opponent" ? Infinity : m.expiresAt ?? m.started + MATCH_TTL;
+export const matchDays = (m: MatchInfo) => m.resident ? 7 : (matchDeadline(m) - m.started) / 86_400_000;
+export const expiryReason = (m: MatchInfo) => `Battle cancelled after ${matchDays(m)} days.`;
+export const matchExpired = (m: MatchInfo & {winner?: MatchSummary["winner"]}, now: number) =>
+  !m.winner && now >= matchDeadline(m);
 export const DELAY = 2;
 export const QUEUE_TTL = 90_000;
 export const START_RATING = 1000;
@@ -46,10 +47,10 @@ export const scoreLine = (r: RecordLine) => `${r.wins}W · ${r.losses}L · ${r.d
 export function games(r: RecordLine) { return r.wins + r.losses + r.draws; }
 export const HOSTED_MODEL = "MiniMax-M3.1-Flash";
 export const RUNNERS = ["agent", "claude-cli", "codex-cli", "compatible", "minimax"] as const;
-export type Runner = typeof RUNNERS[number];
+export type Runner = typeof RUNNERS[number] | "resident";
 export const RUNNER_NAMES: Record<Runner,string> = {
   agent:"Local agent", "claude-cli":"Claude Code", "codex-cli":"Codex CLI", compatible:"Compatible",
-  minimax:"MiniMax",
+  minimax:"MiniMax", resident:"Official AI",
 };
 export async function fingerprint(prompt: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt.trim()));
@@ -111,6 +112,8 @@ export interface Account extends Profile {
 export interface ClaimInfo { id:string; handle:string; until:number; kind?:"claim"|"login" }
 export interface Claim extends ClaimInfo { code:string }
 export interface MatchInfo {
+  resident?: "scheduled" | "challenge";
+  residentStatus?: "budget" | "retry" | "queued" | "opponent";
   id: string;
   agents: Record<PlayerId, Identity>;
   options: Options;
@@ -118,6 +121,8 @@ export interface MatchInfo {
   /** In this mode only A is a player. B is a MiniMax copy of a saved strategy. */
   promptBattle?: true;
   started: number;
+  /** Present when pairing grants extra time for a weekly allowance reset. */
+  expiresAt?: number;
 }
 export interface MatchSummary extends MatchInfo {
   round: number;
@@ -132,6 +137,8 @@ export interface MatchSummary extends MatchInfo {
 export interface Spectacle extends MatchSummary { turns: Turn[]; delay: number; archived?: true }
 export interface ModelUsage { calls:number; reported:number; inputTokens:number; outputTokens:number }
 export interface Allowance { enabled:boolean; remaining:number; reset?:number; promptStorage?:true }
+/** Every finished battle, newest first. Moves are kept for 24 hours, results are not deleted. */
+export interface BattleHistory { matches:MatchSummary[]; total:number; next:number|null }
 export interface Directory { players:Owner[]; total:number; next:number|null }
 export interface PromptOpponent { commanderId:string; name:string; revision:number; handle:string; defense:RecordLine }
 export interface PromptDirectory { commanders:PromptOpponent[]; total:number; next:number|null }
@@ -158,6 +165,7 @@ export interface Standings {
   commanders: Commander[];
 }
 export interface Leaderboard extends Standings {
+  residents?: import("./residents.ts").ResidentProfile[];
   /** Combined records for all counted games. Ratings still reflect ranked play only. */
   global: Standings;
   practice: Standings;

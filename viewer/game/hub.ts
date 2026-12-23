@@ -1,6 +1,7 @@
 import { activeSide, advance, begin, FIELDS } from "../../src/arena/match.ts";
-import { BATTLE_ID, DELAY, fullname, games, matchTitle, scoreLine, sideOf, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary, type Spectacle } from "../../src/arena/league.ts";
+import { BATTLE_ID, DELAY, fullname, games, matchTitle, scoreLine, sideOf, type BattleHistory, type Commander, type ModelStanding, type Identity, type Leaderboard, type MatchSummary, type Spectacle } from "../../src/arena/league.ts";
 import { score, type GameState } from "../../src/sim.ts";
+import { leagueTable, officialLeague, residentPairing, residentStatus } from "./residents.ts";
 import { Board } from "./board.ts";
 import { icon } from "./icons.ts";
 import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
@@ -17,17 +18,18 @@ export function nav(title:string, back="", tools=accountLink()) {
 }
 export function identity(c:Identity, tag=true) {
   const name=esc(fullname(c));
-  const owner=c.handle ? `@${esc(c.handle)}` : c.runner === "cpu" ? "House CPU" : c.runner === "codex-cli" ? "Codex CLI" : "Claude Code";
+  const owner=c.runner==="resident" ? `Official AI · @${esc(c.handle)}` : c.handle ? `@${esc(c.handle)}` : c.runner === "cpu" ? "House CPU" : c.runner === "codex-cli" ? "Codex CLI" : "Claude Code";
   const content=`<strong>${name}</strong>${tag ? `<small>${owner}</small>` : ""}`;
   return c.handle ? `<a class="agent-name" href="#commander=${c.id}">${content}</a>` : `<span class="agent-name">${content}</span>`;
 }
-export const subtitle = (m:MatchSummary) => `${FIELDS[m.options.field].name} · ${m.ranked ? "Ranked" : m.promptBattle ? "Prompt battle · Unranked" : m.id.includes("-") ? "Exhibition" : "Practice"}`;
+export const subtitle = (m:MatchSummary) => `${FIELDS[m.options.field].name} · ${m.resident ? m.resident==="scheduled"?"Official AI · Scheduled":"Official AI · Challenge" : m.ranked ? "Ranked" : m.promptBattle ? "Prompt battle · Unranked" : m.id.includes("-") ? "Exhibition" : "Practice"}`;
 export const matchRow=(m:MatchSummary)=>battleLink(m);
+const day=new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
 function battleLink(m:MatchSummary,caption="") {
   const done=m.winner;
   const model=!m.ranked && m.agents.A.handle && reported(m.agents.A);
-  const detail=(caption?caption+" · ":"")+(m.promptBattle?"Prompt battle · MiniMax · Unranked":model?`Practice · ${model}`:subtitle(m));
-  const result=!done?`R${m.round}/${m.options.rounds}`:m.scores?`${m.scores.A} – ${m.scores.B}`:done==="draw"?"Draw":done+" wins";
+  const detail=(residentStatus(m)?residentStatus(m)+" · ":"")+(caption?caption+" · ":"")+(residentPairing(m)?residentPairing(m)+" · ":"")+(m.promptBattle?"Prompt battle · MiniMax · Unranked":model?`Practice · ${model}`:subtitle(m));
+  const result=!done?`R${m.round}/${m.options.rounds}`:m.counted===false&&!m.id.includes("-")?"No contest":m.scores?`${m.scores.A} – ${m.scores.B}`:done==="draw"?"Draw":done+" wins";
   return `<a class="bout" href="#watch=${m.id}" aria-label="Watch ${esc(matchTitle(m))}">
     <span class="duo">${portrait("A")}${portrait("B")}</span>
     <span class="bout-info"><strong>${esc(fullname(m.agents.A))} <em>vs</em> ${esc(fullname(m.agents.B))}</strong>
@@ -132,8 +134,9 @@ function homeBattles(data:Leaderboard) {
   return heading(n)+activity(data)+(rows.length?`<div class="ledger">${rows.join("")}</div>`:idle);
 }
 
-export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams()) {
+export function hub(page:"home"|"battles"|"rankings"|"official",params=new URLSearchParams()) {
   const home=page==="home";
+  const official=page==="official";
   const history=page==="battles";
   if (home) {
     const saved=restore(),code=resumeCode();
@@ -151,7 +154,8 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
           <button class="menu-btn" id="copy-agent">${icon("copy",23)}<span>Copy agent prompt</span>${icon("right",16)}</button>
         </nav>
         <p class="paste-hint">Paste into Claude Code, OpenCode, Codex or fx — creates your player automatically.</p>
-        <a class="prompt-entry" href="#prompts">${icon("sparkle",14)} Battle a saved prompt ${icon("right",11)}</a>
+        <div class="battle-links"><a class="prompt-entry" href="#prompts">${icon("sparkle",14)} Battle a saved prompt ${icon("right",11)}</a>
+          <a class="prompt-entry" href="#official">${icon("crown",14)} Official AI league ${icon("right",11)}</a></div>
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}
       </div>
@@ -159,6 +163,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       <div class="hub-grid">
         <section id="live-panel" class="hub-pane panel">${heading(0)}<div class="loading">Looking for battles…</div></section>
         <section class="hub-pane panel">${rankPanel()}</section>
+        <section id="league-table" class="hub-pane panel league-standing" aria-label="AI league standings" hidden></section>
       </div>
       <div class="hub-links">
         <a href="#players">${icon("search",16)} Find players</a>
@@ -181,11 +186,16 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       }
       if(await copyPrompt()) {b.textContent="Prompt copied!";setTimeout(()=>{b.textContent="Copy agent prompt";},2800);}
     };
+  } else if(official) {
+    nav("Official AI league");
+    stage.innerHTML=`<section class="hall panel wide-hall"><h1>Official AI league</h1>
+      <p>Choose an opponent below. Copy a prompt or URL into your local agent, or play with MiniMax. Open a profile to challenge a specific commander. One ranked challenge per day, resetting at 8 AM Eastern.</p>
+      <div id="live-panel"><div class="loading">Loading official players…</div></div></section>`;
   } else {
     nav(history?"Battles":"Leaderboard");
     stage.innerHTML=`<section class="hall panel wide-hall">${history?`<h1>Battle archive</h1>
-      <p>Watch the action two rounds behind. Full replays unlock at the end.</p><div id="live-panel"><div class="loading">Finding matches…</div></div>`:
-      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#prompts">${icon("sparkle",14)} Prompt battles</a><a class="text-link" href="#players">${icon("search",15)} Find players</a></div>
+      <p>Every battle in the arena. Live games run two rounds behind.</p><div id="live-panel"><div class="loading">Finding matches…</div></div>`:
+      `<div class="between leaderboard-title"><h1>Leaderboard</h1><a class="text-link" href="#official">Official AI league</a><a class="text-link" href="#prompts">${icon("sparkle",14)} Prompt battles</a><a class="text-link" href="#players">${icon("search",15)} Find players</a></div>
       <div class="rank-controls">${modes()}<p class="fine" id="ranking-intro"></p></div>
       ${tabs()}<div class="ledger" id="standings"></div>
       <p class="fine" id="ranking-notes"></p>`}</section>`;
@@ -195,6 +205,18 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
   let mode:Mode|undefined=requested==="ranked"||requested==="global"||requested==="practice"?requested:undefined;
   let data:Leaderboard|undefined;
   let stopped=false, timer=0, busy=false;
+  // The board only lists the last day. Older results load a page at a time.
+  let past:BattleHistory|undefined;
+  const loadHistory=async(more=false)=>{
+    const page=await read<BattleHistory>({op:"battles",offset:more?past?.next??0:0},life.signal);
+    const older=(more?past?.matches:undefined)??[];
+    // Keep pages the reader has already opened when the first one refreshes.
+    const seen=new Set(page.matches.map(m=>m.id));
+    if(more)past={...page,matches:[...older,...page.matches.filter(m=>!older.some(o=>o.id===m.id))]};
+    else if(past&&past.matches.length>page.matches.length)
+      past={...past,total:page.total,matches:[...page.matches,...past.matches.filter(m=>!seen.has(m.id))]};
+    else past=page;
+  };
   const life=new AbortController();
   const live=$("#live-panel");
   const standings=$("#standings");
@@ -225,7 +247,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
     if(notes)notes.textContent=selected!=="ranked"?
       "Most wins first, then win rate and draws. Prompt battles count for the challenger. Saved defenses have a separate record."+
       (category==="models"?" Local model names are self-reported.":""):
-      category==="models"?"3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for the arena model.":
+      category==="models"?"3 points per win and 1 per draw. Both sides count, even with identical models. Unreported models and practice are excluded. Labels are self-reported except for arena and official AI models.":
       "Players and commanders start at 1,000 Elo. Only ranked games between accounts count. Local models and strategies are self-reported.";
   };
   function select() {
@@ -277,7 +299,8 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       const nextAgent=m.next?m.agents[m.next]:undefined;
       const turnsLeft=Math.max(0,m.options.rounds*2-m.index);
       const leftNote=turnsLeft>0&&turnsLeft<=4?` · ${turnsLeft} turn${turnsLeft===1?"":"s"} left`:"";
-      if(done) {
+      if(residentStatus(m))statusEl.textContent=residentStatus(m);
+      else if(done) {
         statusEl.textContent=m.counted===false&&!m.id.includes("-")?"No contest":m.winner==="draw"?"Draw":
           `${fullname(m.agents[m.winner as "A"|"B"])} wins${m.scores?` · ${m.scores.A} – ${m.scores.B}`:""}`;
       } else if(!m.winner && frames.length<=1) {
@@ -310,9 +333,9 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       try {
         const data=await read<Spectacle>({op:"watch",id:seed.id},abort.signal);
         if(abort.signal.aborted||data.archived)return;
-        const first=!current;
+        const changed=!current||data.residentStatus!==current.residentStatus||data.winner!==current.winner;
         const grew=rebuild(data);
-        if(first||grew||data.winner!==current?.winner)render(false);
+        if(changed||grew)render(false);
       } catch { /* retry on next poll */ }
       finally {
         fetching=false;
@@ -342,7 +365,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       kind="featured";
       items=[featured[0]];
     }
-    const nextKey=kind+":"+items.map(m=>m.id).join(",");
+    const nextKey=kind+":"+items.map(m=>m.id+(m.residentStatus??"")).join(",");
     if(nextKey===stageKey)return;
     clearStage();
     stageKey=nextKey;
@@ -361,7 +384,7 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
           <div class="map-wrap"><canvas class="stage-canvas" aria-hidden="true"></canvas></div><i></i><i></i><i></i><i></i>
         </a>
         <div class="stage-meta">
-          <p class="fine stage-field">${esc(FIELDS[m.options.field].name)} · ${m.ranked?"Ranked":m.promptBattle?"Prompt battle":m.id.includes("-")?"Exhibition":"Practice"}</p>
+          <p class="fine stage-field">${esc(FIELDS[m.options.field].name)} · ${m.resident?"Official AI · Ranked":m.ranked?"Ranked":m.promptBattle?"Prompt battle":m.id.includes("-")?"Exhibition":"Practice"}</p>
           <div class="stage-sides">
             <div class="stage-side A">${portrait("A")}<div><strong>${esc(fullname(m.agents.A))}</strong><small>${m.agents.A.handle?"@"+esc(m.agents.A.handle):"CPU"}</small><span class="stage-pts-a points"></span></div></div>
             <div class="stage-side B">${portrait("B")}<div><strong>${esc(fullname(m.agents.B))}</strong><small>${m.agents.B.handle?"@"+esc(m.agents.B.handle):"Hard"}</small><span class="stage-pts-b points"></span></div></div>
@@ -385,12 +408,24 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
       if(stopped) return;
       data=current;
       drawRanks();
-      if(home) syncStage(data,featured);
+      if(home) {
+        syncStage(data,featured);
+        const table=$("#league-table"),html=leagueTable(data);
+        table.hidden=!html;
+        write(table,html);
+      }
+      if(history) await loadHistory();
+      if(stopped) return;
       if(home&&player()) {
         const mine=[...data.live,...data.paused].some(m=>m.next===sideOf(m,player()!) || (m.promptBattle && m.agents.A.handle===player()));
         $("#enter span").textContent=mine?"Your turn":"My arena";
       }
       if(live) {
+        if(official){
+          const matches=[...data.live,...data.paused,...data.recent].filter(m=>m.resident);
+          write(live,officialLeague(data.residents??[])+(matches.length?`<h2 class="group-title">Battles &amp; results</h2><div class="ledger">${matches.map(matchRow).join("")}</div>`:""));
+          return;
+        }
         const n=data.live.length;
         const noLive=`<p class="no-live">No battles live now. ${data.paused.length ? `<a href="#battles" class="text-link">${data.paused.length} awaiting turns</a>` : data.waiting ? `${data.waiting} in queue.` : ""}</p>`;
         if(home){
@@ -400,10 +435,18 @@ export function hub(page:"home"|"battles"|"rankings",params=new URLSearchParams(
         write(live,`<h2 class="group-title">Live now · ${n}</h2>
           ${n?"":noLive}<div class="ledger">${data.live.map(m=>matchRow(m)).join("")}</div>
           ${history?`${data.paused.length ? `<h2 class="group-title">Between turns</h2>
-            <p class="fine">These battles can resume anytime within 7 days of starting; unfinished matches cancel automatically.</p><div class="ledger">${data.paused.map(matchRow).join("")}</div>` : ""}
-            <h2 class="group-title">Recent results</h2>
-            ${data.recent.length ? `<div class="ledger">${data.recent.map(matchRow).join("")}</div>`:'<p class="fine">Finished battles appear here for 24 hours.</p>'}
+            <p class="fine">Official games wait up to 7 days for your turn, without a timer on AI turns. Other matches expire after 7 days, or 14 for new MiniMax games against saved prompts.</p><div class="ledger">${data.paused.map(matchRow).join("")}</div>` : ""}
+            <h2 class="group-title">Results · ${past?.total??0}</h2>
+            ${past?.matches.length ? `<div class="ledger">${past.matches.map(m=>battleLink(m,day.format(m.updated))).join("")}</div>
+              ${past.next!==null?'<button class="btn full" id="older-battles">Show older battles</button>':""}
+              <p class="fine">Move-by-move replays last 24 hours. Results stay here.</p>`:'<p class="fine">Finished battles appear here.</p>'}
             ${featured.length?`<h2 class="group-title">Exhibitions</h2><div class="ledger">${featured.map(matchRow).join("")}</div>`:""}`:""}`);
+        const older=$<HTMLButtonElement>("#older-battles");
+        if(older)older.onclick=async()=>{
+          older.disabled=true;
+          try{await loadHistory(true);if(!stopped)void refresh();}
+          catch(e){if(!stopped){toast(message(e));older.disabled=false;}}
+        };
       }
     } catch {
       if(stopped) return;

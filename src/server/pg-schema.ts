@@ -1,3 +1,4 @@
+import { RESIDENT_BUDGET_SQL } from "./resident-budget.ts";
 // The schema is private to this game. The only columns used in public queries
 // are profile, commander data, ticket counts and sanitized match summaries.
 // Mutable, private state and credentials never appear inside these documents.
@@ -78,4 +79,23 @@ CREATE TABLE IF NOT EXISTS empire.private_rooms (
   id text PRIMARY KEY, version bigint NOT NULL DEFAULT 1, state jsonb NOT NULL, expires_at bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS private_room_cleanup ON empire.private_rooms(expires_at);
+CREATE TABLE IF NOT EXISTS empire.residents (
+  handle text PRIMARY KEY REFERENCES empire.players(handle),
+  persona jsonb NOT NULL, strategies jsonb NOT NULL, preferred text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS empire.resident_control (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+  enabled boolean NOT NULL DEFAULT false, daily_cap numeric NOT NULL DEFAULT 5 CHECK(daily_cap BETWEEN 0 AND 1000),
+  lease text, lease_until bigint NOT NULL DEFAULT 0
+);
+INSERT INTO empire.resident_control DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS empire.resident_challenges (
+  handle text REFERENCES empire.players(handle), day date, match_id text NOT NULL REFERENCES empire.matches(id),
+  PRIMARY KEY(handle,day)
+);
+CREATE TABLE IF NOT EXISTS empire.resident_jobs (
+  job text PRIMARY KEY, attempts integer NOT NULL DEFAULT 0, retry_at bigint NOT NULL DEFAULT 0,
+  status text NOT NULL, updated_at bigint NOT NULL
+);
+${RESIDENT_BUDGET_SQL}
 `;

@@ -1,5 +1,7 @@
+import { budgetDay } from "./resident-budget.ts";
+import { ApiError } from "../arena/protocol.ts";
 import type { Pool, PoolClient } from "pg";
-import { MATCH_TTL, REPLAY_LIFETIME, type MatchSummary } from "../arena/league.ts";
+import { expiryReason, matchDeadline, REPLAY_LIFETIME, type MatchSummary } from "../arena/league.ts";
 import type { Lookup, Member, Registry } from "./rankings.ts";
 
 // Compose a small snapshot for the existing synchronous game rules. The
@@ -29,6 +31,8 @@ export async function selectRegistry(db:Pool|PoolClient, lookup:Lookup):Promise<
              ORDER BY expires_at,handle LIMIT 1)
     ), people AS (
       SELECT p.ordinal,jsonb_strip_nulls(jsonb_build_object(
+        'resident',(SELECT jsonb_build_object('preferred',res.preferred,'active',res.persona->'active','enabled',ctl.enabled)
+          FROM empire.residents res CROSS JOIN empire.resident_control ctl WHERE res.handle=p.handle),
         'owner',p.profile, 'claim',p.claim, 'pair',p.pair, 'passkey',p.passkey,
         'tokenHash',creds.owner,'agentHash',creds.agent,'sessions',creds.sessions,
         'waiting',CASE WHEN t.handle IS NOT NULL THEN jsonb_build_object(
@@ -143,15 +147,23 @@ export async function persistChanges(db:PoolClient,before:Registry,after:Registr
   for(const {m,prev} of changes)await saveTicket(db,m,prev);
   for(const prev of before.active){
     if(!after.active.some(m=>m.id===prev.id)){
-      const cancelled:MatchSummary={...prev,winner:"draw",counted:false,next:undefined,reason:"Battle cancelled after 7 days."};
+      const cancelled:MatchSummary={...prev,winner:"draw",counted:false,next:undefined,reason:expiryReason(prev)};
       await db.query(
         "UPDATE empire.matches SET finished=true,counted=false,summary=$2,replay_until=coalesce(replay_until,$3) WHERE id=$1 AND NOT finished",
-        [prev.id,cancelled,prev.started+MATCH_TTL+REPLAY_LIFETIME]);
+        [prev.id,cancelled,matchDeadline(prev)+REPLAY_LIFETIME]);
     }
   }
   for(const match of after.active){
     const prev=before.active.find(p=>p.id===match.id);
-    if(!prev)await insertMatch(db,match);
+    if(!prev){
+      await insertMatch(db,match);
+      if(match.resident==="challenge"){
+        const {A,B}=match.agents;
+        const claimed=await db.query(`INSERT INTO empire.resident_challenges(handle,day,match_id)
+          VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,[A.runner==="resident"?B.handle:A.handle,budgetDay(match.started),match.id]);
+        if(!claimed.rowCount)throw new ApiError(429,"One official challenge per player per day. Resets at 8 AM Eastern.");
+      }
+    }
     else if(!equal(prev,match))await db.query(
       "UPDATE empire.matches SET summary=$2,updated_at=$3 WHERE id=$1 AND NOT finished",
       [match.id,match,match.updated]);

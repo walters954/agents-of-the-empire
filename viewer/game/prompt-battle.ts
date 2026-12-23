@@ -1,4 +1,4 @@
-import { BATTLE_ID, PROMPT_MAX, SHORT_ROUNDS, scoreLine, type Commander, type CommanderPage } from "../../src/arena/league.ts";
+import { BATTLE_ID, PROMPT_MAX, ROUNDS, scoreLine, type Commander, type CommanderPage } from "../../src/arena/league.ts";
 import { type Field } from "../../src/arena/match.ts";
 import { bindMap } from "./challenge-map.ts";
 import { icon } from "./icons.ts";
@@ -8,7 +8,7 @@ import { $, dialog, esc, modal, toast } from "./ui.ts";
 
 export const promptParams=(id:string,map?:Field)=>"&opponentId="+encodeURIComponent(id)+(map?"&map="+map:"");
 export const promptLimits=`<details class="prompt-limits"><summary>MiniMax limits</summary>
-  <p class="fine">Your player can use 15 calls per 5 hours and 45 per week. The arena shares 60 calls per 5 hours and 210 per week. Failed attempts can count. Resume a saved battle when calls become available.</p></details>`;
+  <p class="fine">Your player can use 20 calls per 5 hours and 60 per week. The arena shares 80 calls per 5 hours and 280 per week. Failed attempts can count. Resume a saved battle when calls become available.</p></details>`;
 
 export async function promptTarget(id:string,signal:AbortSignal) {
   if(!BATTLE_ID.test(id))throw new Error("Choose a commander who has enabled prompt battles.");
@@ -48,7 +48,7 @@ export function defensePanel(c:Commander,mine:boolean) {
   return `<section class="prompt-defense" aria-labelledby="defense-title">
     <div class="defense-heading">
       <h2 id="defense-title">${icon("shield",19)} Prompt battles</h2>
-      <span class="fine">${c.promptEnabled?"Unranked · "+SHORT_ROUNDS+" rounds":"Off"}</span>
+      <span class="fine">${c.promptEnabled?"Unranked · "+ROUNDS+" rounds":"Off"}</span>
     </div>
     <p class="fine defense-record">Saved defense · ${record}</p>
     ${mine?`<p class="fine">Let challengers face this strategy on MiniMax while you’re away. Defenses have a separate record. Your Elo, active matches and prompt visibility stay the same.</p>

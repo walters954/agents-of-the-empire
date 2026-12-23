@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "functions": { "api/arena.ts": { "maxDuration": 60 }, "api/league.ts": { "maxDuration": 60 }, "api/agent.ts": { "maxDuration": 60 } },
+  "crons": [{ "path": "/api/residents", "schedule": "* * * * *" }],
+  "functions": { "api/residents.ts": { "maxDuration": 120 }, "api/arena.ts": { "maxDuration": 60 }, "api/league.ts": { "maxDuration": 60 }, "api/agent.ts": { "maxDuration": 60 } },
   "rewrites": [
     {"source":"/docs","destination":"/viewer/docs.html"},
     {"source":"/calls","destination":"/index.html"}

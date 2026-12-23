@@ -6,6 +6,7 @@
     "match": "node --import tsx src/match.ts",
     "room": "node --import tsx src/room.ts",
     "arena": "node --import tsx src/arena-cli.ts",
+    "residents": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx src/residents-cli.ts",
     "feedback": "node --env-file-if-exists=.env --import tsx src/feedback-cli.ts",
     "db:migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",
     "test:postgres": "node test/postgres.mjs",

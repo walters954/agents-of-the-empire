@@ -1,10 +1,11 @@
+import { isFormerResident, isResident, MAX_GAMES } from "../arena/residents.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import { FIELD_IDS, isField, type Field } from "../arena/match.ts";
 import { newHandle } from "../arena/handles.ts";
 import { ApiError } from "../arena/protocol.ts";
 import {
-  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MATCH_TTL, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, SHORT_ROUNDS, RUNNERS, START_RATING,
-  games, globalRecord, matchExpired, normalizeClaim, sideOf, type Account, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
+  ACCOUNT_KEY, AGENT_NAME, ASYNC_QUEUE_TTL, BATTLE_ID, CLAIM_CODE, CLAIM_TTL, HANDLE, HARNESS, HOSTED_MODEL, LIVE_WINDOW, MATCH_TTL, MODEL, PROMPT_MAX, QUEUE_TTL, REPLAY_LIFETIME, ROUNDS, RUNNERS, START_RATING,
+  games, globalRecord, matchExpired, normalizeClaim, sideOf, type Account, type BattleHistory, type Claim, type ClaimInfo, type Commander, type CommanderPage, type Directory, type Identity,
   type Leaderboard, type MatchSummary, type ModelStanding, type Owner, type Profile, type PromptDirectory, type PromptOpponent, type RecordLine, type Standing, type Standings, type Ticket,
 } from "../arena/league.ts";
 import { hash } from "./rooms.ts";
@@ -22,6 +23,7 @@ export interface Entry {
 }
 type Handoff = {id:string; digest:string; until:number; attempts:number};
 export interface Member {
+  resident?: {preferred:string; active:string[]; enabled:boolean};
   tokenHash?: string;
   agentHash?: string;
   claim?: Handoff;
@@ -130,7 +132,7 @@ export function account(r: Registry, m: Member, now: number, digest:string, comm
       const c=findEntry(o,o.waiting!.commander).data;
       return {id:o.waiting!.id,handle:o.owner.handle,name:c.name,runner:c.runner,model:c.model,
         ...(c.harness!==undefined&&{harness:c.harness}),
-        rounds:c.runner==="minimax"?SHORT_ROUNDS:ROUNDS,until:o.waiting!.until,
+        rounds:ROUNDS,until:o.waiting!.until,
         ...(o.waiting!.map&&{map:o.waiting!.map})};
     });
   const access=!m.tokenHash?"unclaimed":m.agentHash===digest?"agent":"owner";
@@ -168,7 +170,7 @@ export function modelStandings(r:Registry, mode:"ranked"|"practice"|"global"="ra
   for(const {entries} of r.members)for(const {data:c} of entries){
     const line=mode==="global"?globalRecord(c):mode==="practice"?c.practice:c;
     if(!games(line)||/^(local|unknown|unspecified|agent|compatible|other)$/i.test(c.model))continue;
-    const hosted=c.runner==="minimax";
+    const hosted=c.runner==="minimax"||c.runner==="resident";
     const key=String(hosted)+"/"+c.model.toLowerCase();
     let group=byModel.get(key);
     if(!group) {
@@ -228,6 +230,17 @@ export function directory(r: Registry, d: Message): Directory {
   return {players,total:matches.length,next:offset+12<matches.length?offset+12:null};
 }
 // Opted-in newcomers should be discoverable before their first real game.
+export const historyPageSize=30;
+export function historyOffset(d:Message) {
+  const offset=d.offset??0;
+  if(typeof offset!=="number"||!Number.isSafeInteger(offset)||offset<0)throw new ApiError(400,"Use a valid page offset.");
+  return offset;
+}
+// Local storage only keeps the latest results. Postgres keeps them all.
+function battles(r:Registry,d:Message):BattleHistory {
+  const offset=historyOffset(d),end=offset+historyPageSize;
+  return {matches:r.recent.slice(offset,end),total:r.recent.length,next:end<r.recent.length?end:null};
+}
 export const promptPageSize=12;
 export function promptQuery(d:Message) {
   const q=handleOf(d.query).replace(/^@/,"");
@@ -344,7 +357,7 @@ function cancelExpired(r: Registry, now: number) {
   return r.active.length !== before;
 }
 
-function enter(r: Registry, m: Member, d: Message, now: number, against=opponentHandle(m,d)): boolean {
+function enter(r: Registry, m: Member, d: Message, now: number, against=opponentHandle(m,d),directAgent=false): boolean {
   const expiredRemoved = cancelExpired(r, now);
   const {handle} = m.owner;
   const mine = findEntry(m,d.commander).data;
@@ -355,6 +368,8 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
         d.ticket!==undefined || typeof d.opponentId!=="string" || !BATTLE_ID.test(d.opponentId))
       throw new ApiError(400,"Choose an enabled opponentId for a prompt battle without a challenge or queue ticket.");
   } else if(d.opponentId!==undefined)throw new ApiError(400,"Use mode prompt with an opponentId.");
+  if(d.residentCommander!==undefined && (!isResident(against)||typeof d.residentCommander!=="string"||!BATTLE_ID.test(d.residentCommander)))
+    throw new ApiError(400,"Select an active official commander and its player.");
   const ranked = d.mode === "ranked";
   if (against && !ranked) throw new ApiError(400,"Challenges require ranked matchmaking.");
   const ticket=d.op==="accept"||d.invitationId!==undefined?invitationId(d.invitationId):undefined;
@@ -372,7 +387,7 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
   const active = r.active.find(match => match.agents.A.id === mine.id || (!match.promptBattle && match.agents.B.id === mine.id));
   if (active) {
     if (active.ranked!==ranked || !!active.promptBattle!==promptBattle || (promptBattle && active.agents.B.id!==d.opponentId) ||
-        (against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)) ||
+        (d.residentCommander && !Object.values(active.agents).some(a=>a.id===d.residentCommander)) || (against && !sideOf(active,against)) || (ticket && active.id!==invitedMatch(handle,ticket)) ||
         (chosen && chosen!==active.options.field))
       throw new ApiError(409,"This commander is already in another battle. Check status.");
     return expiredRemoved;
@@ -386,7 +401,20 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
     throw new ApiError(409,"Cancel the existing invitation before changing its map.");
   let rival: Identity;
   let matchId:string|undefined;
-  if (ranked) {
+  if(isFormerResident(against))throw new ApiError(409,"This player has left the official league. Choose another opponent.");
+  const official=ranked && isResident(against);
+  if (official) {
+    if(ticket || (!m.tokenHash && !directAgent) || (mine.runner!=="agent" && mine.runner!=="minimax"))
+      throw new ApiError(403,"Challenge an official player through the agent API or sign in for browser play.");
+    const target=findMember(r,against), info=target.resident;
+    if(!info?.enabled)throw new ApiError(409,"This official player is offline.");
+    if(r.active.filter(game=>sideOf(game,against)).length>=MAX_GAMES)
+      throw new ApiError(409,"This player has five games in progress. Try again later.");
+    const selected=typeof d.residentCommander==="string"?d.residentCommander:info.preferred;
+    if(!info.active.includes(selected))throw new ApiError(409,"Choose an active official commander.");
+    rival=findEntry(target,selected).data;
+    if(rival.runner!=="resident")throw missing();
+  } else if (ranked) {
     const target=against?findMember(r,against):undefined;
     const opponent = target ? (target.waiting?.against===handle && target.waiting.until>now ? target : undefined) :
       r.members.filter(o => o !== m && o.waiting && o.waiting.until > now && !o.waiting.against)
@@ -421,9 +449,11 @@ function enter(r: Registry, m: Member, d: Message, now: number, against=opponent
   delete m.waiting;
   const [A,B] = ranked && randomInt(2) ? [identity(rival),identity(mine)] : [identity(mine),identity(rival)];
   const field = ranked || promptBattle ? (chosen??FIELD_IDS[randomInt(FIELD_IDS.length)]) : "valley";
-  const rounds=ranked && A.runner!=="minimax" && B.runner!=="minimax" ? ROUNDS : SHORT_ROUNDS;
-  r.active.push({ id:matchId??id(), agents:{A,B}, options:{field,rounds}, ranked, ...(promptBattle && {promptBattle:true}), started:now,
-    index:0, round:1, updated:now, next:"A", winner:null });
+  // Both sides charge one player here: 80 successful turns exceed the 60-attempt weekly limit.
+  const extraWeek = promptBattle && A.runner==="minimax";
+  r.active.push({ id:matchId??id(), agents:{A,B}, options:{field,rounds:ROUNDS}, ranked, ...(promptBattle && {promptBattle:true}), started:now,
+    ...(official && {resident:"challenge",residentStatus:A.runner==="resident"?"queued":"opponent"}),
+    ...(extraWeek && {expiresAt:now+2*MATCH_TTL}), index:0, round:1, updated:now, next:"A", winner:null });
   return true;
 }
 
@@ -554,7 +584,7 @@ export async function agentStart(store:Store,d:Message,auth:string|null,now:numb
         for(let attempt=0;attempt<5 && r.members.some(p=>p.owner.handle===handle);attempt++)handle=newHandle();
       }
       if(!HANDLE.test(handle))throw new ApiError(400,"Choose a player name of 3–20 characters starting with a letter.");
-      if(r.members.some(p=>p.owner.handle===handle))throw new ApiError(409,"That player name is taken.");
+      if(isResident(handle)||r.members.some(p=>p.owner.handle===handle))throw new ApiError(409,"That player name is taken.");
       m={agentHash:digest,owner:{handle,...start()},entries:[]};
       r.members.push(m);
       claim=issueClaim(m,now);
@@ -589,8 +619,8 @@ export async function agentStart(store:Store,d:Message,auth:string|null,now:numb
       commander=enrolled.commander;
     }
     if(findEntry(m,commander).data.runner!=="agent")throw new ApiError(403,"Choose a local agent commander from status.");
-    const changed=!register && enter(r,m,{op:d.op,commander,mode,map:d.map,against:d.against,opponentId:d.opponentId,
-      ticket:d.ticket,invitationId:d.invitationId,correspondence:true},now,against);
+    const changed=!register && enter(r,m,{op:d.op,commander,mode,map:d.map,against:d.against,opponentId:d.opponentId,residentCommander:d.residentCommander,
+      ticket:d.ticket,invitationId:d.invitationId,correspondence:true},now,against,true);
     return {result:{account:account(r,m,now,digest,commander),claim,commander},save:save||changed};
   });
 }
@@ -624,6 +654,7 @@ export async function cancelTicket(store:Store,d:Message,auth:string|null,now:nu
 }
 
 export async function profiles(store: Store, d: Message, auth: string | null, now: number) {
+  if(d.op==="battles")return store.league?store.league.battles(d):battles((await registry(store)).value,d);
   if(d.op==="prompts")return store.league?store.league.prompts(d):prompts((await registry(store)).value,d);
   if(d.op==="players")return store.league?store.league.directory(d):directory((await registry(store)).value,d);
   if(d.op==="decline"||d.op==="leave")return cancelTicket(store,d,auth,now,"league");
@@ -662,7 +693,7 @@ export async function profiles(store: Store, d: Message, auth: string | null, no
       if (!HANDLE.test(handle)) throw new ApiError(400,"Use 3–20 lowercase letters, digits, underscores or hyphens. Start with a letter.");
       if (m && m.owner.handle !== handle) throw new ApiError(409,"This key already belongs to another player.");
       if (!m) {
-        if (r.members.some(m => m.owner.handle === handle)) throw new ApiError(409,"That player name is taken.");
+        if (isResident(handle)||r.members.some(m => m.owner.handle === handle)) throw new ApiError(409,"That player name is taken.");
         const credential=d.as==="agent"?{agentHash:tokenHash}:{tokenHash};
         m = {...credential, owner:{ handle, ...start() }, entries:[]};
         r.members.push(m);

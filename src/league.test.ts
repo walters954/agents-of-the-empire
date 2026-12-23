@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { activeSide, advance, begin } from "./arena/match.ts";
 import { newToken, ROOM_LIFETIME } from "./arena/protocol.ts";
-import { HOSTED_MODEL, ROUNDS, SHORT_ROUNDS, ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
+import { HOSTED_MODEL, ROUNDS, ASYNC_QUEUE_TTL, LIVE_WINDOW, DELAY, QUEUE_TTL, fingerprint, games, type Account, type Claim, type ClaimInfo, type CommanderPage, type Duel, type Leaderboard, type Spectacle } from "./arena/league.ts";
 import { createLeague } from "./server/league.ts";
 import { surveyPath, type Report } from "./server/feedback.ts";
 import { LocalStore } from "./server/store.ts";
@@ -259,7 +259,7 @@ test("a named invitation survives an offline weekend alongside another commander
   assert.equal((await call(A.key,{op:"enter",mode:"ranked",commander:extra.enlisted})).active?.id,joined.active.id);
 });
 
-test("ranked battles use 40 rounds unless a hosted commander participates",async()=>{
+test("ranked battles use 40 rounds whether a hosted commander sends or accepts the challenge",async()=>{
   for(const hostedOpens of [true,false]){
     const {enlist,call,board}=league(async()=>{throw new Error("No live model calls");});
     const hosted=await enlist("hosted",{runner:"minimax",model:HOSTED_MODEL});
@@ -268,10 +268,10 @@ test("ranked battles use 40 rounds unless a hosted commander participates",async
     const entry=await call(first.key,{op:"enter",mode:"ranked",commander:first.id,against:last.handle,map:"pass"});
     const inbox=(await call(last.key,{op:"me"})).invitations[0];
     assert.equal(inbox.runner,hostedOpens?"minimax":"agent");
-    assert.equal(inbox.rounds,hostedOpens?SHORT_ROUNDS:ROUNDS);
+    assert.equal(inbox.rounds,ROUNDS);
     const accepted=await call(last.key,{op:"enter",mode:"ranked",commander:last.id,against:first.handle,invitationId:entry.waiting!.id});
-    assert.deepEqual(accepted.active!.options,{field:"pass",rounds:15});
-    assert.equal((await board()).live[0].options.rounds,SHORT_ROUNDS);
+    assert.deepEqual(accepted.active!.options,{field:"pass",rounds:40});
+    assert.equal((await board()).live[0].options.rounds,ROUNDS);
   }
 });
 
@@ -279,7 +279,7 @@ test("a full practice fight can be replayed and never affects open play ratings"
   const {call,enlist,board}=league();
   const p=await enlist("challenger",{model:"practice-only",harness:"opencode"},true);
   const practice=(await call(p.key,{op:"enter",mode:"practice",commander:p.id})).active!;
-  assert.deepEqual(practice.options,{field:"valley",rounds:15});
+  assert.deepEqual(practice.options,{field:"valley",rounds:40});
   const id=practice.id;
   const cpu=new CpuCommander({name:"Medium",backend:"cpu",level:"medium",prompt:""});
   let state=await call<Duel>(p.key,{op:"duel",id});

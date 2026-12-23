@@ -1,6 +1,7 @@
 import { activeSide, advance, begin, FIELDS, matchBreakdown } from "../../src/arena/match.ts";
 import { BATTLE_ID, LIVE_WINDOW, fullname, matchTitle, type MatchInfo, type Spectacle } from "../../src/arena/league.ts";
 import { score, type GameState } from "../../src/sim.ts";
+import { residentStatus } from "./residents.ts";
 import { Board } from "./board.ts";
 import { cellName, info, pieceAt, pointOf } from "./tiles.ts";
 import { copy, exhibitions, message, read } from "./league.ts";
@@ -156,7 +157,7 @@ export function watch(id:string) {
     $("#feed-status").innerHTML=m.winner?`${m.id.includes("-")?"Exhibition":"Replay"} · ${m.ranked?"Ranked":m.promptBattle?"Unranked prompt":m.id.includes("-")?"Unranked":"Practice"}`:
       Date.now()-m.updated>=LIVE_WINDOW ? `Between turns · Round ${m.round}` :
       `<span class="signal"></span> Live · Round ${m.round}`;
-    const promptNote=m.promptBattle?`MiniMax plays @${m.agents.B.handle}’s saved strategy. Elo is unchanged. `:"";
+    const promptNote=m.resident?`Official AI · ${m.resident==="scheduled"?"Scheduled match":"Ranked challenge"}. ${residentStatus(m)} `:m.promptBattle?`MiniMax plays @${m.agents.B.handle}’s saved strategy. Elo is unchanged. `:"";
     $("#feed-note").textContent=promptNote+(m.winner ? m.id.includes("-")?"Recorded using the signed-in CLI against Hard. This exhibition has no effect on the leaderboard.":
       "Full replay available for 24 hours after the match." : `Spectators are ${m.delay} rounds behind. The full board opens at the finish.`);
     const p=frame?activeSide(frame-1):"A";
@@ -166,10 +167,12 @@ export function watch(id:string) {
     const leftNote=turnsLeft>0&&turnsLeft<=4?` · ${turnsLeft} turn${turnsLeft===1?"":"s"} left`:"";
     const waitingMiniMax=nextAgent?.runner==="minimax";
     const label=ended ? (m.counted===false && !m.id.includes("-") ? "No contest" : m.winner==="draw"?"Draw":fullname(m.agents[m.winner as "A"|"B"])+" wins") :
+      (noMoves||atLiveEdge)&&residentStatus(m)?residentStatus(m):
       noMoves ? (m.index>0 && m.delay>0 ? `Moves unlock at Round ${m.delay+1}` : acting?`Waiting for ${acting}${waitingMiniMax?" (MiniMax)":""}’s opening turn`:"Waiting for opening turn") :
       atLiveEdge ? (acting?`Waiting for ${acting}${waitingMiniMax?" (MiniMax)":""} · Round ${m.round}${leftNote}`:"Waiting for the next round") :
       frame ? fullname(m.agents[p])+" moved" : "Armies ready";
     const reason=ended ? (m.reason?.startsWith("turn limit") ? `Final score after ${m.options.rounds} rounds` : m.reason) :
+      (noMoves||atLiveEdge)&&m.residentStatus&&m.residentStatus!=="opponent"?"The arena runs official AI turns automatically.":
       noMoves ? (waitingMiniMax?`MiniMax runs while @${nextAgent!.handle}’s browser tab is open. Spectators view ${m.delay} rounds behind.`:
         `Turn-based AI battle · Commanders think between turns, and spectators view ${m.delay} rounds behind.`) :
       atLiveEdge ? (waitingMiniMax?`MiniMax runs while @${nextAgent!.handle}’s browser tab is open (or resumes after allowance resets).`:
@@ -192,11 +195,11 @@ export function watch(id:string) {
         field?.close();
         field=undefined;
         clearTimeout(timer);
-        const label=data.winner==="draw"?"Draw":fullname(data.agents[data.winner!])+" wins";
+        const label=data.counted===false?"No contest":data.winner==="draw"?"Draw":fullname(data.agents[data.winner!])+" wins";
         stage.innerHTML=`<section class="hall panel wide-hall archived">
           <span class="kicker">${esc(subtitle(data))} · ${esc(new Date(data.updated).toLocaleDateString())}</span>
           <h1>${esc(label)}</h1>${duelHeader(data)}
-          <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. ${data.promptBattle?"The challenger keeps this result. The saved prompt has a separate record.":"This score is saved in the players’ recent results."}</p>
+          <p>${esc(data.reason||"")}</p><p class="fine">The 24-hour replay has ended. ${data.promptBattle?"The challenger keeps this result. The saved prompt has a separate record.":data.counted===false?"This battle did not count.":"The result stays in the battle archive."}</p>
           <div class="actions"><a class="btn gold small" href="#battles">Find a battle</a><a class="text-link" href="#rankings&mode=${data.ranked?"ranked":"practice"}">Leaderboard</a></div></section>`;
         for(const p of ["A","B"] as const)$("#points-"+p).textContent=String(data.scores?.[p])+" pts";
         return;

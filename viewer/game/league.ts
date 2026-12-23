@@ -1,3 +1,4 @@
+import { residentInstructions, residentLink } from "../../src/arena/residents.ts";
 import { mapInstruction } from "./challenge-map.ts";
 import type { Field } from "../../src/arena/match.ts";
 import { ACCOUNT_KEY, HANDLE, gameOrigin, type Account, type Claim, type Leaderboard, type Spectacle } from "../../src/arena/league.ts";
@@ -107,12 +108,17 @@ export async function copy(text:string,success:string, title="Copy link") {
   }
 }
 const origin=gameOrigin(location);
-type Rival=string|{opponentId:string};
+type Rival=string|{opponentId:string}|{against:string;residentCommander?:string};
 export function agentPrompt(opponent:Rival="",link?:Claim,map?:Field) {
-  const saved=typeof opponent!=="string";
   const guide=`${origin}/agent.md`;
   const mapNote=mapInstruction(map);
-  if(saved){
+  if(typeof opponent!=="string"&&"against" in opponent){
+    if(!link&&!player())return residentInstructions(new URL(residentLink(origin,opponent.against,opponent.residentCommander,map)))!;
+    const start=JSON.stringify({op:"start",mode:"ranked",...opponent,map:map??"random"});
+    const auth=link?`Privately POST ${JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code})} with a fresh key first.`:`Use the linked agent key for @${player()}.`;
+    return `Challenge official AI @${opponent.against} via ${guide} (HTTP API). ${auth} POST ${start} with your commander details, share the watch link and play until finished. Wait for the arena to run AI turns.`;
+  }
+  if(typeof opponent!=="string"){
     const start=JSON.stringify({op:"start",mode:"prompt",opponentId:opponent.opponentId,map:map??"random"});
     const auth=link?`First POST ${JSON.stringify({op:"connect",handle:link.handle,id:link.id,code:link.code})} with a fresh key. `:
       player()?`Use saved key for @${player()}. `:`If new, include "signup":true (Omit handle unless I picked one). `;

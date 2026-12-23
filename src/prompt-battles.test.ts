@@ -227,7 +227,7 @@ test("a saved defense accepts concurrent visitors on any map without occupying t
     assert.equal(match.ranked,false);
     assert.equal(match.opponent,b.handle);
     assert.equal(match.opponentModel,HOSTED_MODEL);
-    assert.equal(match.rounds,15);
+    assert.equal(match.rounds,40);
     assert.equal(match.side,"A");
     assert.ok(["valley","pass","reach"].includes(match.map));
     if(map&&map!=="random")assert.equal(match.map,map);
@@ -288,7 +288,7 @@ test("only the challenger can request one saved move, with a fogged B view and n
   assert.equal(calls[0].model,HOSTED_MODEL);
   const input=calls[0].messages.find(m=>m.role==="user")!.content;
   assert.ok(input.includes("Player strategy:\n"+strategy+"\n\n"));
-  assert.match(input,/TURN 1 of 15\. You are player B/);
+  assert.match(input,/TURN 1 of 40\. You are player B/);
   assert.match(input,/Bw5 worker/);
   assert.doesNotMatch(input,/Aw2|Aw3|Take the center/);
   assert.equal(second.match.state,"prompt_turn");
@@ -321,7 +321,7 @@ test("only the challenger can request one saved move, with a fogged B view and n
 });
 
 test("a hosted challenger pays for both sides but sees only their own usage",async()=>{
-  const {api,league,register,calls,attempts}=arena();
+  const {api,league,register,calls,attempts,tick}=arena();
   const b=await register("defender"),owner=token(),agent=token();
   await api(b.key,enable(b.commanderId));
   await league(owner,{op:"signup",handle:"browser"});
@@ -332,7 +332,7 @@ test("a hosted challenger pays for both sides but sees only their own usage",asy
   const {active}=await league(owner,enter);
   const {id}=active;
   assert.equal(active.promptBattle,true);
-  assert.deepEqual(active.options,{field:"reach",rounds:15});
+  assert.deepEqual(active.options,{field:"reach",rounds:40});
   const played=await league(owner,{op:"think",id,index:0,mission:"Take the center."});
   assert.equal(played.index,1);
   assert.equal(played.match.next,"B");
@@ -349,6 +349,45 @@ test("a hosted challenger pays for both sides but sees only their own usage",asy
   assert.ok(calls[1].messages[1].content.includes(strategy));
   assert.deepEqual(await attempts(),["browser","browser"]);
   assert.equal((await league(owner,{op:"allowance"})).remaining,18);
+
+  const hour=3600_000,week=7*24*hour;
+  assert.equal(active.expiresAt,active.started+2*week);
+  let turn=after;
+  for(let index=2;index<80;index++){
+    const next=turn.match.next==="A"?{op:"think",id,index,mission:"Take the center."}:{op:"respond",id,index};
+    if(index%20===0){
+      await league(owner,next,429);
+      assert.equal(calls.length,index);
+      const budget=await league(owner,{op:"allowance"});
+      assert.equal(budget.remaining,0);
+      assert.equal(budget.reset,active.started+(index===60?week:index/20*5*hour));
+      tick(index===60?week-10*hour:5*hour);
+      const resumed=await league(owner,{op:"me"});
+      assert.equal(resumed.active.id,id);
+      assert.equal(resumed.active.index,index);
+      assert.equal(resumed.active.expiresAt,active.expiresAt);
+      assert.equal((await league("",{op:"watch",id})).winner,null);
+    }
+    turn=await league(owner,next);
+  }
+  assert.equal(turn.match.winner,"draw");
+  assert.equal(turn.match.counted,true);
+  assert.equal(calls.length,80);
+});
+
+test("an existing saved defense keeps its 15-round cap on resume",async()=>{
+  const {api,setup,store,league}=arena();
+  const {a,id}=await setup();
+  const row=await registry(store);
+  row.value.active[0].options.rounds=15;
+  await store.save("league/v1/standings.json",row.value,row.etag,"permanent");
+  let turn=await api(a.key,{op:"observe",id});
+  for(let i=0;i<30;i++){
+    assert.equal(turn.match.rounds,15);
+    turn=await api(a.key,turn.next);
+  }
+  assert.equal(turn.match.state,"finished");
+  assert.equal((await league("",{op:"watch",id})).turns.length,30);
 });
 
 test("failed model attempts are retryable, and a concurrent retry cannot double spend",async()=>{
@@ -425,28 +464,35 @@ test("withdrawal while checking the hosted plan cancels the pending reply before
   assert.deepEqual((await api(a.key,{op:"status"})).ongoing,[]);
 });
 
-test("a 15-round battle scores practice and defense once, leaves Elo alone, and uses only the visitor's allowance",async()=>{
+test("a 40-round battle scores practice and defense once, leaves Elo alone, and uses only the visitor's allowance",async()=>{
   const {setup,api,league,calls,roster,attempts,claim,tick}=arena();
   const {a,b,id,start}=await setup();
   const ownerA=await claim(a),ownerB=await claim(b);
   const gather={type:"gather",unit_id:"Aw2"};
   let turn=await api(a.key,{op:"observe",id});
-  for(let index=0;index<30;index++){
+  for(let index=0;index<80;index++){
     const mine=activeSide(index)==="A";
     assert.equal(turn.match.promptBattle,true);
     assert.equal(turn.match.index,index);
     assert.equal(turn.match.state,mine?"your_turn":"prompt_turn");
     assert.equal(turn.next.op,mine?"move":"respond");
     assert.equal(turn.next.index,index);
+    if(index===41){
+      await api(a.key,turn.next,429);
+      assert.equal(calls.length,20);
+      tick(5*3600_000);
+      turn=await api(a.key,{op:"observe",id});
+      assert.equal(turn.match.index,index);
+    }
     turn=await api(a.key,index===0?{...turn.next,actions:[gather]}:turn.next);
   }
   assert.equal(turn.match.state,"finished");
   assert.equal(turn.match.result,"win");
-  assert.equal(turn.match.round,15);
+  assert.equal(turn.match.round,40);
   assert.equal(turn.match.commanderRating,START_RATING);
   assert.equal(turn.match.breakdown.A.gathered,2);
   const replay=await league("",{op:"watch",id});
-  assert.equal(replay.turns.length,30);
+  assert.equal(replay.turns.length,80);
   assert.equal(replay.winner,"A");
   assert.equal(replay.counted,true);
   assert.equal((await api(a.key,{op:"observe",id})).match.result,"win");
@@ -472,22 +518,17 @@ test("a 15-round battle scores practice and defense once, leaves Elo alone, and 
     assert.deepEqual(group.commanders.map((c:{id:string})=>c.id),[a.commanderId]);
     assert.deepEqual(group.models.map((m:{model:string})=>m.model),[challenger.model]);
   }
-  assert.deepEqual(await attempts(),Array(15).fill(a.handle));
-  assert.equal((await league(ownerA,{op:"allowance"})).remaining,5);
+  assert.deepEqual(await attempts(),Array(40).fill(a.handle));
+  assert.equal((await league(ownerA,{op:"allowance"})).remaining,0);
   assert.equal((await league(ownerB,{op:"allowance"})).remaining,20);
   const rematch=await api(a.key,start);
-  let step=await api(a.key,{op:"move",id:rematch.match.id,index:0,actions:[]});
-  // Finish the remaining 5 headroom attempts in this 5-hour window, then hit 429 on the 21st.
-  for(let k=0;k<5;k++){
-    step=await api(a.key,step.next);
-    while(step.match.state==="your_turn")step=await api(a.key,{...step.next,actions:[]});
-  }
+  const step=await api(a.key,{op:"move",id:rematch.match.id,index:0,actions:[]});
   await api(a.key,step.next,429);
-  assert.equal(calls.length,20);
+  assert.equal(calls.length,40);
   tick(5*3600_000+1);
   const resumed=await api(a.key,step.next);
   assert.equal(resumed.match.index,step.next.index+1);
-  assert.equal(calls.length,21);
+  assert.equal(calls.length,41);
   await league(ownerA,{op:"concede",id:rematch.match.id,index:resumed.match.index});
   assert.deepEqual((await roster(b.handle)).commanders[0].defense,{wins:1,losses:1,draws:0});
 });
@@ -546,7 +587,7 @@ test("a saved MiniMax strategy can be reused by its owner without revealing the 
 });
 
 test("an armed MiniMax rival keeps playing via respond after its owner leaves and charges only the MiniMax owner",async()=>{
-  const {api,league,register,calls,attempts,store}=arena();
+  const {api,league,register,calls,attempts,store,tick}=arena();
   const rival=token();
   await league(rival,{op:"signup",handle:"hosted"});
   const enlisted=await league(rival,{op:"enlist",runner:"minimax",model:HOSTED_MODEL,name:"Wilhelm",fingerprint:hash(strategy)});
@@ -565,7 +606,8 @@ test("an armed MiniMax rival keeps playing via respond after its owner leaves an
   let view=await api(agent.key,{op:"observe",id});
   let turns=0;
   while(view.match.state!=="finished") {
-    assert.ok(++turns<=40);
+    assert.ok(++turns<=80);
+    if(view.match.index===40)tick(5*3600_000);
     if(view.match.state==="your_turn") {
       view=await api(agent.key,{...view.next,actions:[]});
     } else {
@@ -574,11 +616,11 @@ test("an armed MiniMax rival keeps playing via respond after its owner leaves an
       view=await api(agent.key,view.next);
     }
   }
-  assert.equal(view.match.index,30);
-  assert.equal(view.match.rounds,15);
-  assert.equal(calls.length,15);
-  assert.deepEqual(await attempts(),Array(15).fill("hosted"));
-  assert.equal((await league(rival,{op:"allowance"})).remaining,5);
+  assert.equal(view.match.index,80);
+  assert.equal(view.match.rounds,40);
+  assert.equal(calls.length,40);
+  assert.deepEqual(await attempts(),Array(40).fill("hosted"));
+  assert.equal((await league(rival,{op:"allowance"})).remaining,0);
   const saved=await store.read<{seats:{A:{sealed?:string};B:{sealed?:string}|null}}>(`league/v1/games/${id}.json`);
   assert.equal(saved?.value.seats.A.sealed,undefined);
   assert.equal(saved?.value.seats.B?.sealed,undefined);

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { Pool } from "pg";
 import { testDatabase } from "../test/database-guard.ts";
-import { ASYNC_QUEUE_TTL, REPLAY_LIFETIME, type Leaderboard } from "./arena/league.ts";
+import { ASYNC_QUEUE_TTL, MATCH_TTL, REPLAY_LIFETIME, type Leaderboard } from "./arena/league.ts";
 import { newToken } from "./arena/protocol.ts";
 import { createLeague } from "./server/league.ts";
 import { hash } from "./server/rooms.ts";
@@ -92,7 +92,7 @@ async function exerciseLeague(t:TestContext,store:()=>Store,reconnect:()=>Promis
     assert.equal((await league("",{op:"commander",id:me.commanders[0].commanderId})).prompt,null);
   });
 
-  await t.test("signup, invitation retries, racing moves, private feedback and a week offline",async()=>{
+  await t.test("signup, invitation retries, racing moves, private feedback and resuming just before battle expiry",async()=>{
     const receiver=await register("raven"),sender=key(),handle=prefix+"eagle";
     const challenge={...signup(handle),op:"challenge",against:receiver.handle,map:"pass"};
     const attempts=await Promise.all([api(sender,signup(handle)),api(sender,challenge),api(sender,challenge)]);
@@ -127,7 +127,7 @@ async function exerciseLeague(t:TestContext,store:()=>Store,reconnect:()=>Promis
     assert.ok(answers.every(r=>r.accepted));
     assert.equal(answers.filter(r=>r.duplicate).length,1);
 
-    now+=ASYNC_QUEUE_TTL+1;
+    now+=MATCH_TTL-1;
     await reconnect();
     assert.equal((await api(A,feedback)).duplicate,true);
     assert.ok((await board()).paused.some(m=>m.id===id));

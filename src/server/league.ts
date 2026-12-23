@@ -1,5 +1,6 @@
+import { residentInstructions } from "../arena/residents.ts";
 import { activeSide, advance, begin, parseTurn, position, resign, resolvedAction, type Battle, type Turn } from "../arena/match.ts";
-import { BATTLE_ID, DELAY, MATCH_TTL, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, matchExpired, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type ModelUsage, type Priority, type Spectacle } from "../arena/league.ts";
+import { BATTLE_ID, MATCH_TTL, DELAY, expiryReason, matchDeadline, PRIORITIES, PROMPT_MAX, REPLAY_LIFETIME, matchExpired, sideOf, type Directive, type Duel, type Leaderboard, type MatchInfo, type MatchSummary, type ModelUsage, type Priority, type Spectacle } from "../arena/league.ts";
 import { propose } from "../arena/commander.ts";
 import { ApiError } from "../arena/protocol.ts";
 import { CpuCommander } from "../cpu.ts";
@@ -32,7 +33,7 @@ const file = (id: string) => `league/v1/games/${id}.json`;
 const stale = () => new ApiError(409,"The turn changed. Fetch the latest position.");
 const missing = () => new ApiError(404,"Battle not found. Recordings last 24 hours.");
 
-function createGame(r: Registry, id: string): Game {
+export function createGame(r: Registry, id: string): Game {
   const match = r.active.find(row => row.id === id);
   if (!match) throw missing();
   if (match.index !== 0) throw new ApiError(503,"Saved moves are temporarily unavailable. Retry to reconnect.");
@@ -46,13 +47,17 @@ function createGame(r: Registry, id: string): Game {
     battle:begin(match.options), updated:match.started,
   };
 }
-function summary(g: Game): MatchSummary {
+export function summary(g: Game): MatchSummary {
   const {game,turns} = g.battle;
   const {winner} = game;
   const {id,agents,options,ranked,started}=g.match;
-  const result: MatchSummary = { id, agents, options, ranked, started, ...(g.match.promptBattle && {promptBattle:true}),
+  const result: MatchSummary = { id, agents, options, ranked, started, ...(g.match.expiresAt && {expiresAt:g.match.expiresAt}), ...(g.match.promptBattle && {promptBattle:true}),
     round:game.turn, updated:g.updated,
     index:turns.length, next:winner?undefined:activeSide(turns.length), winner };
+  if(g.match.resident){
+    result.resident=g.match.resident;
+    if(!winner)result.residentStatus=g.match.residentStatus;
+  }
   if (winner) {
     // Both commanders must have taken a turn for a forfeit to count.
     result.counted = !g.withdrawn && turns.length >= 2;
@@ -73,8 +78,16 @@ async function settle(store: Store, g: Game) {
   }
 }
 
+export function residentProgress(g:Game,now:number){
+  if(!g.match.resident)return;
+  const next=g.match.agents[activeSide(g.battle.turns.length)];
+  g.match.residentStatus=next.runner==="resident"?"queued":"opponent";
+  g.match.expiresAt=next.runner==="resident"?undefined:now+MATCH_TTL;
+}
+
 async function save(store: Store, g: Game, etag: string | undefined, now: number, digest:string) {
   g.updated = now;
+  residentProgress(g,now);
   delete g.pending;
   if(g.battle.game.winner){
     delete g.directives;
@@ -95,6 +108,8 @@ async function load(store: Store, id: string, write: boolean, known?:Registry) {
   const row = await store.read<Game>(file(id),write);
   let g = row?.value;
   if (!g) {
+    const saved=await store.league?.result(id);
+    if(saved)return {result:saved};
     const r=known??(await registry(store,{match:id})).value;
     if (!r.active.some(m=>m.id===id)) {
       for(const member of r.members) {
@@ -122,6 +137,14 @@ function watch(g: Game): Spectacle {
   const delay = game.winner ? 0 : DELAY;
   const count = game.winner ? turns.length : Math.max(0,Math.floor(turns.length / 2) - delay) * 2;
   return { ...summary(g), turns:turns.slice(0,count), delay };
+}
+
+export function canSideAct(game: GameState, p: PlayerId) {
+  if (game.units.some(u => u.owner === p)) return true;
+  const ore = game.players[p].ore;
+  if (ore >= RULES.units.worker.cost && game.buildings.some(b => b.owner === p && b.kind === "hq")) return true;
+  if (ore >= RULES.units.soldier.cost && game.buildings.some(b => b.owner === p && b.kind === "barracks")) return true;
+  return false;
 }
 
 function canRespondFor(g: Game, seat: PlayerId, host?: Hosted) {
@@ -166,9 +189,9 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     if (!g.battle.game.winner && matchExpired(g.match, now)) {
       const ended = structuredClone(g);
       ended.battle.game.winner = "draw";
-      ended.battle.game.winReason = "Battle cancelled after 7 days.";
+      ended.battle.game.winReason = expiryReason(g.match);
       ended.withdrawn = true;
-      ended.updated = g.match.started + MATCH_TTL;
+      ended.updated = matchDeadline(g.match);
       return now - ended.updated >= REPLAY_LIFETIME ?
         {...summary(ended),turns:[],delay:0,archived:true} satisfies Spectacle : watch(ended);
     }
@@ -183,7 +206,7 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
     const target = fresh.g;
     if (target && !target.battle.game.winner && matchExpired(target.match, now)) {
       target.battle.game.winner = "draw";
-      target.battle.game.winReason = "Battle cancelled after 7 days.";
+      target.battle.game.winReason = expiryReason(target.match);
       target.withdrawn = true;
       try {
         await save(store,target,fresh.etag,now,digest!);
@@ -376,14 +399,6 @@ async function battle(store: Store, d: Message, auth: string | null, now: number
       }
     }
   }
-function canSideAct(game: GameState, p: PlayerId) {
-  if (game.units.some(u => u.owner === p)) return true;
-  const ore = game.players[p].ore;
-  if (ore >= RULES.units.worker.cost && game.buildings.some(b => b.owner === p && b.kind === "hq")) return true;
-  if (ore >= RULES.units.soldier.cost && game.buildings.some(b => b.owner === p && b.kind === "barracks")) return true;
-  return false;
-}
-
   // Full-state errors can reveal unseen pieces. Keep their text private and
   // map any failure back to the original list, before fogged validation.
   for (const [i,log] of advance(g.battle,turn).entries()) {
@@ -422,7 +437,12 @@ export function createLeague(store: Store | null, request = fetch, time = Date.n
     try {
       const url=new URL(req.url);
       const direct=url.pathname==="/api/agent";
-      if(direct&&req.method==="GET")return send(agentGuide(url.origin));
+      if(direct&&req.method==="GET"){
+        if(!url.searchParams.has("against"))return send(agentGuide(url.origin));
+        const prompt=residentInstructions(url);
+        if(!prompt)throw new ApiError(400,"Choose an official opponent, valid commander and battlefield.");
+        return new Response(prompt,{headers:{"content-type":"text/plain; charset=utf-8","x-content-type-options":"nosniff","cache-control":"no-store"}});
+      }
       if (!store) throw new ApiError(503,"Arena storage is offline. Local practice is available.");
       if (req.method === "GET") {
         limit(ip,"board");

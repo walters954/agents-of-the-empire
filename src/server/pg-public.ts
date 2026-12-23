@@ -1,13 +1,17 @@
+import { MAX_GAMES, isResident, residents, type ResidentProfile } from "../arena/residents.ts";
+import { cost } from "./resident-budget.ts";
 import type { Pool, PoolClient } from "pg";
-import { HANDLE, LIVE_WINDOW, MATCH_TTL, REPLAY_LIFETIME, type Commander, type Directory, type PromptDirectory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
+import { HANDLE, LIVE_WINDOW, MATCH_TTL, REPLAY_LIFETIME, type BattleHistory, type Commander, type Directory, type PromptDirectory, type Leaderboard, type MatchSummary } from "../arena/league.ts";
 import { ROOM_LIFETIME } from "../arena/protocol.ts";
-import { directoryQuery, identity, promptPageSize, promptQuery, publicPrompt, publicOwner, publicStandings, type Message } from "./rankings.ts";
+import { directoryQuery, historyOffset, historyPageSize, identity, promptPageSize, promptQuery, publicPrompt, publicOwner, publicStandings, type Message } from "./rankings.ts";
 
 // Select only public documents. Keep an explicit output boundary as well so
 // adding a field to a stored profile or match cannot make it public by default.
 const match = (m:MatchSummary):MatchSummary => ({
   id:m.id, ranked:m.ranked, started:m.started, round:m.round, index:m.index, updated:m.updated, winner:m.winner,
+  ...(m.resident && {resident:m.resident,residentStatus:m.residentStatus}),
   ...(m.promptBattle && {promptBattle:true}),
+  ...(m.expiresAt && {expiresAt:m.expiresAt}),
   agents:{A:identity(m.agents.A), B:identity(m.agents.B)},
   options:{field:m.options.field, rounds:m.options.rounds},
   ...(m.next !== undefined && {next:m.next}),
@@ -60,7 +64,7 @@ const leaderboardSQL = `
   WITH appearances AS (
     SELECT c.handle, p.ordinal AS player_order, c.ordinal AS commander_order,
       c.data->>'model' AS model, lower((c.data->>'model') COLLATE "C") AS model_key,
-      c.data->>'runner' = 'minimax' AS hosted,
+      c.data->>'runner' IN ('minimax','resident') AS hosted,
       coalesce(nullif(c.data->>'harness',''),
         CASE WHEN c.data->>'runner' NOT IN ('agent','minimax') THEN c.data->>'runner' END) AS harness,
       mode, wins, losses, draws
@@ -108,11 +112,13 @@ const leaderboardSQL = `
     ${byWins("global")} AS global,
     ${byWins("practice")} AS practice,
     ARRAY(
-      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at > $1 AND (summary->>'started')::bigint > $6
+      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at > $1 AND
+        (summary->>'residentStatus' IN ('budget','retry','queued') OR coalesce((summary->>'expiresAt')::bigint, (summary->>'started')::bigint + $6::bigint) > $3)
       ORDER BY updated_at DESC, id LIMIT 100
     ) AS live,
     ARRAY(
-      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at <= $1 AND (summary->>'started')::bigint > $6
+      SELECT summary FROM empire.matches WHERE NOT finished AND updated_at <= $1 AND
+        (summary->>'residentStatus' IN ('budget','retry','queued') OR coalesce((summary->>'expiresAt')::bigint, (summary->>'started')::bigint + $6::bigint) > $3)
       ORDER BY updated_at DESC, id LIMIT 100
     ) AS paused,
     ARRAY(
@@ -131,12 +137,42 @@ const leaderboardSQL = `
 export async function pgStandings(pool:Pool|PoolClient, now:number):Promise<Leaderboard> {
   const expiry=now+ROOM_LIFETIME;
   const {rows:[board]} = await pool.query<Leaderboard>(leaderboardSQL,
-    [now - LIVE_WINDOW, now - REPLAY_LIFETIME, now, expiry - LIVE_WINDOW, expiry, now - MATCH_TTL]);
+    [now - LIVE_WINDOW, now - REPLAY_LIFETIME, now, expiry - LIVE_WINDOW, expiry, MATCH_TTL]);
+  // Only the availability switch is needed, never the cap or ledger.
+  const {rows}=await pool.query(`SELECT r.handle,r.persona,c.enabled,
+    (SELECT count(*)::int FROM empire.matches m WHERE NOT m.finished AND (m.azure=r.handle OR m.ember=r.handle)
+      AND (m.summary->>'residentStatus'<>'opponent' OR m.updated_at>$1)) games
+    FROM empire.residents r CROSS JOIN empire.resident_control c ORDER BY r.handle`,[now-MATCH_TTL]);
+  const profiles:ResidentProfile[]=[];
+  for(const {handle,persona,enabled,games} of rows){
+    if(!isResident(handle))continue;
+    const {name,bio,avatar,personality,active,reflections}=persona;
+    const model=residents[handle];
+    profiles.push({handle,model,name,bio,avatar,personality,active,games,available:enabled&&games<MAX_GAMES,
+      reflections:reflections.map(({at,text}:{at:number;text:string})=>({at,text})),estimate:cost(model,1400*40,500*40)});
+  }
   return {
+    ...(profiles.length && {residents:profiles}),
     ...publicStandings(board), global:publicStandings(board.global), practice:publicStandings(board.practice),
     live:board.live.map(match), privateActive:board.privateActive,
     paused:board.paused.map(match), recent:board.recent.map(match), waiting:board.waiting,
   };
+}
+
+// A battle nobody moved in has nothing to show. Later no contests are listed.
+const played="finished AND (summary->>'index')::int>0";
+export async function pgBattles(pool:Pool|PoolClient, d:Message):Promise<BattleHistory> {
+  const offset=historyOffset(d);
+  const {rows:[page]}=await pool.query<{total:number; matches:MatchSummary[]}>(`
+    SELECT (SELECT count(*)::int FROM empire.matches WHERE ${played}) AS total, ARRAY(
+      SELECT summary FROM empire.matches WHERE ${played} ORDER BY updated_at DESC, id LIMIT $1 OFFSET $2) AS matches`,
+    [historyPageSize,offset]);
+  const end=offset+historyPageSize;
+  return {matches:page.matches.map(match),total:page.total,next:end<page.total?end:null};
+}
+export async function pgResult(pool:Pool|PoolClient, id:string):Promise<MatchSummary|undefined> {
+  const {rows}=await pool.query<{summary:MatchSummary}>(`SELECT summary FROM empire.matches WHERE id=$1 AND ${played}`,[id]);
+  return rows[0]&&match(rows[0].summary);
 }
 
 export async function pgPrompts(pool:Pool|PoolClient, d:Message):Promise<PromptDirectory> {

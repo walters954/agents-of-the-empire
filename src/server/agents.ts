@@ -30,6 +30,7 @@ export async function agentRequest(store:Store,d:Message,auth:string|null,now:nu
       model:m.agents[side].model,harness:m.agents[side].harness,
       rival:fullname(rival),opponent:rival.handle||"Hard",index:m.index,
       ...(m.promptBattle && {promptBattle:true,opponentModel:HOSTED_MODEL}),
+      ...(m.resident && {resident:m.resident,residentStatus:m.residentStatus,opponentModel:rival.model}),
       state:m.winner?"finished":m.next===side?"your_turn":m.promptBattle?"prompt_turn":"waiting",
       ...(m.winner&&{result:!m.counted?"no_contest":m.winner==="draw"?"draw":m.winner===side?"win":"loss",
         scores:m.scores,reason:m.reason})};

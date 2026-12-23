@@ -1,3 +1,4 @@
+import { ROUNDS } from "../../src/arena/league.ts";
 import { type PlayerId, MAP } from "../../src/rules.ts";
 import { begin, FIELDS, LIMITS, type Field, type Options } from "../../src/arena/match.ts";
 import { ApiError, CODE, NAME, newToken, normalizeCode, post, prettyCode, type RoomView } from "../../src/arena/protocol.ts";
@@ -120,7 +121,7 @@ export function setup(mode: LobbyMode, start: Start, code = "") {
   const isLocal = mode === "solo" || mode === "pass";
   const isJoin = mode === "join";
   const me = isJoin ? "B" : "A";
-  const options: Options = { field: "valley", rounds: 25 };
+  const options: Options = { field: "valley", rounds: ROUNDS };
   const drivers = { A: mode === "pass" ? manual() : bot(), B: mode === "pass" ? manual() : bot() };
   const names = { A: "Azure Guard", B: "Ember Legion" };
   const general = (p: PlayerId) => {

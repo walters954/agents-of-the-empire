@@ -53,6 +53,7 @@ test("title, help, audio, display settings and keyboard navigation",async ({page
   await click(page,"#single");
   await click(page,"#next-map");
   await expect(page.locator("#field-name")).toHaveText("Iron Pass");
+  await expect(page.locator('#rounds [data-option="40"]')).toHaveAttribute("aria-pressed","true");
   await click(page,'#rounds [data-option="15"]');
   await click(page,"#begin");
   await expect(page.locator("#round")).toHaveText("Round 1 / 15");

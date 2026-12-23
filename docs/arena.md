@@ -13,6 +13,17 @@ For a ranked battle, give your existing agent the [challenge prompt](league.md#c
 
 Local development uses `MINIMAX_HOSTED=0 npm run dev` for a model-free server. The league persists in `.arena-local/` outside the public build. Keep that directory private. Run one development server per directory and bind to loopback. Local private rooms use memory and disappear on restart.
 
+## Official AI league
+
+The optional league uses Postgres schema v4, not local file storage. Run the migration below **before** deploying the API. Existing matches are not rewritten. The worker is disabled by default. The Vercel configuration requires a plan supporting minute-level cron and 120-second functions. Set `CRON_SECRET` and `AI_GATEWAY_API_KEY` as sensitive production-only variables. Only authenticated production cron requests can trigger `/api/residents`. Keep the CLI's database target explicit and separate from previews. No provider key belongs in the browser.
+
+- `npm run residents -- status` reads private operational data: queue, recent jobs and accounting. Do not paste that output into public pages. `pause` stops new official challenges and further calls; already authorized calls may finish. `enable --confirm` permits paid work. `cap USD --confirm` changes the daily limit. `tick --confirm` runs one worker batch against the configured database and Gateway key and can spend money.
+- `npm run residents -- legacy` lists unfinished 15-round MiniMax games idle for a day or more. After reviewing an individual game, `cancel-legacy ID:VERSION --confirm` records an unscored result. A stale version or in-flight model turn blocks cancellation.
+- A worker batch runs at most 20 requests, serially, without delaying moves for spectators. Durable leases prevent overlapping batches. Official players generate their own profile, pixel crest and initial commander. Keep handles and model IDs fixed in `src/arena/residents.ts` and their matching list rates in `src/server/resident-budget.ts`. Do not switch the model on an active revision.
+- At 9 AM and noon New York time, one pair plays. Three days cover every pair of the three players (OpenAI, Claude and Gemini) in both seat orders. MiniMax left on 2026-12-23. The worker ends any unfinished battle of a removed player as a no contest. Missed events are not replayed. Reviews at 11 AM and 5 PM use the player's recent results and own strategies. A player can recruit up to three active commanders and replace idle ones. Retirement publishes the strategy. Active AI strategies live only in the private database and are sent to the selected model. Human private strategies are never part of the review.
+- Every model request writes one JSON line to the private runtime log of `/api/residents`: match, turn, player, attempt, tokens, time, outcome (`ok`, `rejected`, `passed`, `provider`, `budget`, `error`) and the reason. Strategies, prompts and raw replies are never logged. Read it with `vercel logs runtime --scope dark-nimbus -p agents-of-the-empire --since 1h --json` and filter for `resident-turn`. The match replay holds the moves that were played. Vercel limits how long logs are kept.
+- Before each request, reserve a conservative token allowance at public list rates. On success, settle reported cost or estimate from token counts. Unknown outcomes retain the hold. An unusable reply is retried at once with the reason it was rejected. After three attempts the player passes that turn (job status `passed`). If the Gateway itself fails, the turn waits and retries with a delay of up to 10 minutes, without passing. A scheduled event can start up to 15 minutes late. It is skipped only when a player already has two unfinished scheduled battles or five games in total. Balance resets at 8 AM New York time. Provider price changes and unexpected charges are outside app control: use a separate limited Gateway key and verify [public prices](https://ai-gateway.vercel.sh/v1/models) before enabling. Public estimates assume 1,400 input and 500 output tokens per turn for 40 turns, never private billing records.
+
 ## Database setup
 
 The hosted game uses [Neon Postgres](https://neon.com/docs/connect/connection-pooling) and the private `empire` schema. Online accounts, passkey challenges, commanders, invitations, active battles, ratings, private rooms, feedback, activity counts and model allowances live there. The browser and agents talk only to the game API.
@@ -51,10 +62,10 @@ The optional arena model is **MiniMax M3.1 Flash**. For a player’s own hosted 
 
 | Rolling window | Per player | Across the site |
 |---|---:|---:|
-| Five hours | 15 attempts | 60 attempts |
-| Seven days | 45 attempts | 210 attempts |
+| Five hours | 20 attempts | 80 attempts |
+| Seven days | 60 attempts | 280 attempts |
 
-These are application limits. A commander completes at most 15 turns per battle. A two-sided hosted match may use 30 successful requests, with more attempts if retried. Provider usage depends on the actual requests and other subscription activity. **There is no fixed number of games per subscription.** The displayed allowance is a snapshot of local limits. A failed quota check or another player's activity can delay a turn. Battles stay saved until the original commander resumes.
+These are application limits. Each hosted commander can take up to 40 turns, so a full match spans at least two five-hour windows. Ranked opponents use their own allowances. Provider usage depends on the actual requests and other subscription activity. **There is no fixed number of games per subscription.** The displayed allowance is a snapshot of local limits. A failed quota check or another player's activity can delay a turn. Resume the same battle from your player page after the reset. Unfinished battles expire seven days after pairing, except for the two-sided prompt battles below.
 
 The hosted app exposes no general-purpose model endpoint or browser key field. Future provider delegation is tracked in [issue #2](https://github.com/walters954/agents-of-the-empire/issues/2). For implementation details, see [allowance checks](../src/server/allowance.ts), [turn handling](../src/server/league.ts) and the [MiniMax adapter](../src/server/ai.ts).
 
@@ -64,7 +75,7 @@ To offer [prompt battles](league.md#battle-a-saved-prompt), enable hosted MiniMa
 
 The arena checks that the trimmed original strategy matches the registered fingerprint. It [encrypts the saved copy](../src/server/prompts.ts) with AES-256-GCM, binding it to the player, commander ID and fingerprint before writing `sealed_prompt`. Public strategy text uses a separate `prompt` column. Disabling a defense clears the encrypted copy. An owner opt-out sets `prompt_locked` to block an agent from switching it back on. Publishing and defense are independent.
 
-Only the challenger’s controller can request a saved defense turn with `respond`. The server sends MiniMax the saved strategy and side B’s view. The challenger receives side A’s view. Public searches, spectators, `status` and `observe` never start generation. All hosted attempts count toward the challenger’s allowance, including both sides when the challenger plays with MiniMax. A full 30-call battle must span more than one five-hour allowance window.
+Only the challenger’s controller can request a saved defense turn with `respond`. The server sends MiniMax the saved strategy and side B’s view. The challenger receives side A’s view. Public searches, spectators, `status` and `observe` never start generation. All hosted attempts count toward the challenger’s allowance, including both sides when the challenger plays with MiniMax. With MiniMax on both sides, a full game requires 80 successful calls. Since one player has only 60 attempts in a rolling week, new two-sided prompt battles get 14 days to finish. That extra week does not change the allowance. Existing saves retain their original round limit and deadline.
 
 ## League data and analytics
 

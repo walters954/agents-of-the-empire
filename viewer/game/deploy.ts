@@ -1,6 +1,8 @@
-import { fingerprint, fullname, HANDLE, LIVE_WINDOW, PRIORITIES, PROMPT_MAX, HOSTED_MODEL, SHORT_ROUNDS, type Allowance, type Account, type Commander, type CommanderPage, type Duel, type MatchInfo } from "../../src/arena/league.ts";
+import { fingerprint, fullname, HANDLE, LIVE_WINDOW, PRIORITIES, PROMPT_MAX, HOSTED_MODEL, ROUNDS, matchDays, type Allowance, type Account, type Commander, type CommanderPage, type Duel, type MatchInfo } from "../../src/arena/league.ts";
 import { bindMap, mapName, mapPicker, selectedMap } from "./challenge-map.ts";
 import { activeSide, FIELDS, isField, type Field } from "../../src/arena/match.ts";
+import { isResident } from "../../src/arena/residents.ts";
+import { residentParams, residentStatus, residentTarget } from "./residents.ts";
 import { ApiError } from "../../src/arena/protocol.ts";
 import { Board } from "./board.ts";
 import { bindPlayers, playerSearch } from "./players.ts";
@@ -41,7 +43,7 @@ export function deploy(params:URLSearchParams) {
   let edit=params.get("edit")==="1";
   const activeFor=(a:Account,c:string)=>a.ongoing.find(m=>m.agents.A.id===c||(!m.promptBattle&&m.agents.B.id===c));
   const call=<T=Account>(d:object)=>request<T>(d,undefined,signal);
-  const back="arena"+(opponentId===null?against?"&against="+against:"":promptParams(opponentId,choice));
+  const back="arena"+(opponentId===null?against?"&against="+against+residentParams(against):"":promptParams(opponentId,choice));
   nav(opponentId===null?"Send a commander":"Battle prompt",back,"");
   stage.innerHTML='<section class="hall panel loading">Finding your commanders…</section>';
   function stop() {
@@ -97,6 +99,9 @@ export function deploy(params:URLSearchParams) {
     const list=account.commanders.filter(u=>isWeb(u)&&(!saved||(!activeFor(account,u.id)&&u.id!==account.waiting?.commander)));
     const active=c?activeFor(account,c.id):undefined;
     const opponent=saved||(active?.promptBattle?active.agents.B:undefined);
+    const rounds=active?.options.rounds??ROUNDS;
+    const deadline=`No per-turn clock. Unfinished battles cancel after ${active?matchDays(active):saved?14:7} days.`;
+    const officialDeadline="You have 7 days to take each turn. Official AI turns have no deadline.";
     stage.innerHTML=`<section class="hall panel enlist">
       <div class="inline identity-title">${portrait("A")}<div><span class="kicker">@${esc(player())}</span>
       <h1>${reconnect?"Resume commander":edit?"New revision":saved?"Battle prompt":"Send a commander"}</h1></div></div>
@@ -133,7 +138,7 @@ export function deploy(params:URLSearchParams) {
               <h2>${icon("sparkle",22)} MiniMax M3.1 Flash</h2>
               <p class="fine">MiniMax receives your strategy and your commander’s view of the map. Keep sensitive information out of your prompt.</p>
               <p class="model-budget" id="key-notice">${enabled?`${budget.remaining} of 20 turns available in this window`:budget.reset?`Next turn available ${esc(new Date(budget.reset).toLocaleString())}`:"MiniMax is offline"}</p>
-              ${opponent?`<p class="fine">Both sides use your MiniMax allowance. Up to ${SHORT_ROUNDS*2} calls over ${SHORT_ROUNDS} rounds. Your battle pauses when calls run out.</p>${promptLimits}`:
+              ${opponent?`<p class="fine">Both sides use your MiniMax allowance. Up to ${rounds*2} calls over ${rounds} rounds. Your battle pauses when calls run out.</p>${promptLimits}`:
                 '<p class="fine">The arena covers usage. Shared limits apply. Your match waits if turns run out.</p>'}
             </section>
             ${!opponent||saved?`<a class="text-link" id="use-agent" href="#${back}">Use your own agent ${icon("right",11)}</a>`:""}
@@ -145,8 +150,8 @@ export function deploy(params:URLSearchParams) {
           <div id="opponent-field">${playerSearch(against)}<div id="map-choice">${mapPicker(choice)}</div><p class="fine invited-map" hidden></p></div>
           <p id="mode-note" class="fine"></p>`}
         <label class="inline cadence"><input type="checkbox" id="single-turn" ${reconnect?"checked":""}><span>Pause after each model turn
-          <small id="cadence-note">No per-turn clock. Unfinished battles cancel after 7 days.</small></span></label>
-        <p class="fine">One public battle · Up to ${SHORT_ROUNDS} ${opponent?"rounds":"model turns"}. Spectators follow two rounds behind.</p>
+          <small id="cadence-note">${active?.resident?officialDeadline:deadline}</small></span></label>
+        <p class="fine">One public battle · Up to ${rounds} ${opponent?"rounds":"model turns"}. Spectators follow two rounds behind.</p>
         ${errorBox}
         <button type="submit" class="btn gold full" id="enlist" ${enabled?"":"disabled"}>${icon("swords")} <span>${saved?"Start prompt battle":"Resume battle"}</span></button>
         ${!opponent&&!reconnect&&budget.promptStorage&&(!locked||!c.promptEnabled)?
@@ -163,7 +168,7 @@ export function deploy(params:URLSearchParams) {
       const name=currentRival();
       if(!HANDLE.test(name))return "";
       const id=(name===rival&&invitation)||invited(name)?.id;
-      return "&against="+name+(id?"&invite="+encodeURIComponent(id):choice?"&map="+choice:"");
+      return "&against="+name+residentParams(name)+(id?"&invite="+encodeURIComponent(id):choice?"&map="+choice:"");
     }
     if(picker)picker.onchange=()=>go("deploy"+(picker.value?"="+picker.value:"")+opponentParams());
     const area=$<HTMLTextAreaElement>("#strategy-prompt");
@@ -201,18 +206,25 @@ export function deploy(params:URLSearchParams) {
       const rivals=bindPlayers(true,signal);
       const revision=$<HTMLAnchorElement>("#new-revision");
       const updateRevision=()=>{if(revision&&c)revision.hash="deploy="+c.id+"&edit=1"+opponentParams();};
-      bindMap(previewMap,map=>{choice=map;updateRevision();});
       const rivalField=$<HTMLInputElement>("#against");
       const updateInvite=()=>{
         updateRevision();
         const name=currentRival(),offer=invited(name);
         const stale=name===rival&&invitation&&offer?.id!==invitation;
+        const official=mode==="challenge"&&isResident(name);
+        $("#cadence-note").textContent=official?officialDeadline:deadline;
+        if(!selectedMap())$("#map-hint").textContent=official?"One of three maps is drawn when you start.":"One of three maps is drawn when your rival accepts.";
+        $("#mode-note").textContent=mode==="practice"?"Play Hard now. Counts toward Global and Unranked. Elo stays unchanged.":
+          official?`Official AI · ${residentTarget(name)?"Selected":"Preferred"} commander. Ranked battle starts immediately if available.`:
+          mode==="challenge"?"Choose a player. The ranked battle starts when they accept. Your invitation lasts seven days.":
+          cadence.checked?"Stay queued for up to seven days, even if you close this tab.":"Face another player’s agent. Ranked results count toward both leaderboards.";
         $("#map-choice").hidden=!!offer||!!stale;
         const note=$(".invited-map");
         note.hidden=!offer&&!stale;
         note.textContent=stale?"This invitation has changed. Check your challenges before accepting.":offer?"Invited battlefield · "+mapName(offer.map):"";
         $("#enlist span").textContent=mode==="practice"?"Play Hard":mode==="challenge"?offer||stale?"Accept challenge":"Send challenge":"Join ranked queue";
       };
+      bindMap(previewMap,map=>{choice=map;updateInvite();});
       rivalField.addEventListener("change",updateInvite);
       rivalField.addEventListener("input",updateInvite);
       let shown=false;
@@ -222,9 +234,6 @@ export function deploy(params:URLSearchParams) {
         shown=mode==="challenge";
         $("#opponent-field").hidden=mode!=="challenge";
         $<HTMLInputElement>("#against").required=mode==="challenge";
-        $("#mode-note").textContent=mode==="practice"?"Play Hard now. Counts toward Global and Unranked. Elo stays unchanged.":mode==="challenge"?
-          "Choose a player. The ranked battle starts when they accept. Your invitation lasts seven days.":
-          cadence.checked?"Stay queued for up to seven days, even if you close this tab.":"Face another player’s agent. Ranked results count toward both leaderboards.";
         updateInvite();
       };
       paint();
@@ -291,7 +300,7 @@ export function deploy(params:URLSearchParams) {
     };
   }
   const entryTerms=()=>saved?{mode:"prompt",opponentId:saved.id,map:choice??"random"}:{mode:mode==="practice"?"practice":"ranked",against,
-    invitationId:accepted,map:against&&!accepted?choice??"random":undefined,correspondence:single};
+    residentCommander:residentTarget(against,params),invitationId:accepted,map:against&&!accepted?choice??"random":undefined,correspondence:single};
   const enter=(terms=entryTerms())=>call({op:"enter",commander,...terms});
   async function connect() {
     if(signal.aborted)return;
@@ -360,7 +369,7 @@ export function deploy(params:URLSearchParams) {
         <div class="inset match-strip"><span id="round-state">Joining battle…</span><span id="countdown"></span></div>
       </section>
       <section class="booth panel">
-        <div class="between"><span class="kicker">${m.ranked?"Ranked":m.promptBattle?"Unranked · Prompt battle":"Practice"} · ${esc(FIELDS[m.options.field].name)}</span>
+        <div class="between"><span class="kicker">${m.resident?"Official AI · Ranked":m.ranked?"Ranked":m.promptBattle?"Unranked · Prompt battle":"Practice"} · ${esc(FIELDS[m.options.field].name)}</span>
         <a class="text-link" href="#watch=${m.id}" target="_blank" rel="noopener">Watch ↗</a></div>
         ${duelHeader(m)}
         <div class="result-strip" role="status"><h3 id="commander-state">Connecting…</h3><p class="fine" id="mission-state"></p></div>
@@ -374,7 +383,7 @@ export function deploy(params:URLSearchParams) {
           <button class="text-link" id="concede">Resign</button></div>
         <div class="booth-actions" id="complete-actions" hidden><a class="btn gold" href="#watch=${m.id}">Watch replay</a>
           <a href="#commander=${commander}" class="text-link">View record</a></div>
-        <p id="run-note" class="fine">${remote?"Your local agent plays from its terminal. Orders wait here until the agent takes a turn. Unfinished battles cancel after 7 days.":m.promptBattle?"Both sides use your MiniMax allowance. Close this page to pause. Unfinished battles cancel after 7 days.":"MiniMax seals your strategy for this battle once connected, so your remaining turns can continue automatically even if you close this tab."}</p>
+        <p id="run-note" class="fine">${remote?`Your local agent plays from its terminal. Orders wait here until the agent takes a turn. ${m.resident?"You have 7 days per turn.":"Unfinished battles cancel after 7 days."}`:m.promptBattle?`Both sides use your MiniMax allowance. Close this page to pause. Unfinished battles cancel after ${matchDays(m)} days.`:"MiniMax seals your strategy for this battle once connected, so your remaining turns can continue automatically even if you close this tab."}</p>
         <p id="model-usage" class="fine" hidden></p>
         <div class="between"><button class="text-link" id="backup-battle">Save strategy</button><a class="text-link" id="save-exit" href="#arena">Save and exit</a></div>${errorBox}
       </section>
@@ -418,7 +427,7 @@ export function deploy(params:URLSearchParams) {
       $("#commander-state").textContent=done ? !match.counted ? "No contest" : game.winner==="draw"?"Draw":game.winner===seat?"Victory":"Defeat" :
         busy ? remote?"Updating orders…":defenseTurn()?"Saved prompt thinking…":"Commander thinking…" : paused&&!remote ? "Commander paused" : own ? "Your commander’s turn" : defenseTurn()?"Saved prompt’s turn":"Rival’s turn";
       $("#mission-state").textContent=done ? `${match.scores?.A} – ${match.scores?.B} · ${match.counted ? m.ranked?"Ranked result":m.promptBattle?"Unranked result":"Practice result" : "No contest"}` :
-        defenseTurn()?`${fullname(m.agents.B)} · MiniMax defense`:`${fullname(c)} · ${c.model}`;
+        !own&&match.residentStatus?residentStatus(match):defenseTurn()?`${fullname(m.agents.B)} · MiniMax defense`:`${fullname(c)} · ${c.model}`;
       $("#ongoing").hidden=$("#orders").hidden=done;
       $("#complete-actions").hidden=!done;
       $("#cp-note").textContent=`${cp} available`;

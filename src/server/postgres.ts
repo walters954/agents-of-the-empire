@@ -4,7 +4,7 @@ import { ApiError, ROOM_LIFETIME } from "../arena/protocol.ts";
 import type { Entry, Store } from "./store.ts";
 import { applyResult, type Lookup, type Message, type Mutation } from "./rankings.ts";
 import { PgInsights } from "./pg-insights.ts";
-import { pgDirectory, pgPrompts, pgStandings } from "./pg-public.ts";
+import { pgBattles, pgDirectory, pgPrompts, pgResult, pgStandings } from "./pg-public.ts";
 import { persistChanges, selectRegistry } from "./pg-registry.ts";
 import { transaction } from "./pg-pool.ts";
 
@@ -18,11 +18,15 @@ function target(path:string){
   throw new Error("Unknown game record.");
 }
 
+export const residentWorker=Symbol("internal resident move");
+
 export class PgStore implements Store {
   readonly insights:PgInsights;
   readonly league=this;
-  constructor(private readonly pool:Pool){this.insights=new PgInsights(pool);}
+  constructor(readonly pool:Pool){this.insights=new PgInsights(pool);}
   directory(d:Message){return pgDirectory(this.pool,d);}
+  battles(d:Message){return pgBattles(this.pool,d);}
+  result(id:string){return pgResult(this.pool,id);}
   prompts(d:Message){return pgPrompts(this.pool,d);}
   standings(now:number){return pgStandings(this.pool,now);}
   readRegistry(lookup:Lookup){return selectRegistry(this.pool,lookup);}
@@ -39,23 +43,27 @@ export class PgStore implements Store {
   // Every move checks the version seen by the caller. The public position,
   // private board and final player + commander ratings commit together. No
   // external model call is ever made inside the transaction or its retries.
-  async commitBattle(match:MatchSummary,state:object,version:string|undefined,digest:string){
+  async commitBattle(match:MatchSummary,state:object,version:string|undefined,digest:string|typeof residentWorker){
     return transaction(this.pool,async db=>{
       const finished=!!match.winner;
       const before=finished&&match.counted ? await selectRegistry(db,{match:match.id}):undefined;
       const updated=await db.query(`
         UPDATE empire.matches AS m SET state=$3,summary=$4,updated_at=$5,finished=$6,counted=$7,
           version=version+1,replay_until=$8
-        WHERE m.id=$1 AND m.version=$2 AND NOT finished AND EXISTS (
+        WHERE m.id=$1 AND m.version=$2 AND NOT finished AND (
+          ($10::boolean AND m.summary->>'resident' IS NOT NULL AND
+            m.summary->'agents'->(m.summary->>'next')->>'runner'='resident') OR EXISTS (
           SELECT 1 FROM empire.credentials WHERE digest=$9 AND handle IN (m.azure,m.ember)
-            AND (expires_at IS NULL OR expires_at>$5))`,
+            AND (expires_at IS NULL OR expires_at>$5)))`,
         [match.id,version??"0",finished?{...state,settled:true}:state,match,match.updated,finished,
-          !!match.counted,finished?match.updated+REPLAY_LIFETIME:null,digest]);
+          !!match.counted,finished?match.updated+REPLAY_LIFETIME:null,digest===residentWorker?null:digest,digest===residentWorker]);
       if(!updated.rowCount)return false;
       if(before){
         const after=structuredClone(before);
         if(!applyResult(after,match).save)throw new ApiError(409,"Check the final result on your player profile.");
-        await persistChanges(db,before,after);
+        // The match has already been finalized above. Persist just the player
+        // changes, not the expired-match cleanup used by matchmaking.
+        await persistChanges(db,{...before,active:[]},after);
       }
       if(finished)await db.query(
         "UPDATE empire.matches SET state=NULL,replay_until=NULL WHERE replay_until<=$1",[match.updated]);

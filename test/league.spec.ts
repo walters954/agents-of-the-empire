@@ -103,7 +103,7 @@ test("first-time visitors can copy a targeted map challenge without registering 
   await expect(page.locator("#challenge-agent")).toHaveClass(/\bgold\b/);
   await expect(page.locator("#challenge-agent")).toContainText("Copy agent connection prompt");
   await expect(page.locator("#create-commander")).not.toHaveClass(/\bgold\b/);
-  await expect(page.locator("#create-commander")).toContainText("MiniMax (15 rounds)");
+  await expect(page.locator("#create-commander")).toContainText("MiniMax (40 rounds)");
   await page.locator("#create-commander").click();
   await expect(page.locator("#challenge-map")).toHaveValue("pass");
   await fits(page);
@@ -265,7 +265,7 @@ test("waiting challenges survive closure and only the intended opponent can acce
   await page.locator(".queue-panel a").click();
   tick(ASYNC_QUEUE_TTL-86400000);
   const response=await send(guest.token,{op:"enter",commander:guest.id,mode:"ranked",against:"player"});
-  expect(response.active.options).toEqual({field:"pass",rounds:15});
+  expect(response.active.options).toEqual({field:"pass",rounds:40});
   await page.reload();
   await expect(page.locator(".saved-battle")).toContainText("friend");
   expect(calls.length).toBe(0);
@@ -747,7 +747,7 @@ test("a guest finds a saved prompt, compares the two ways to play and challenges
   await page.locator("#authenticate").click();
   await expect(page.locator("#challenge-map")).toHaveValue("pass");
   await expect(page.locator("#queue-mode")).toHaveCount(0);
-  await expect(page.locator(".model-card")).toContainText("30 calls");
+  await expect(page.locator(".model-card")).toContainText("80 calls");
   await fill(page);
   await fits(page);
   expect(calls.length).toBe(0);

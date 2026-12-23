@@ -12,6 +12,8 @@ import { newToken, post } from "../src/arena/protocol.ts";
 // Each call gets a fresh CLI process. Each HTTP request gets a fresh server
 // instance, so a stale singleton cannot quietly pass a cold-start test.
 test("two offline CLI players can return, play by ID, copy an account and publish only the exact strategy",async({},info)=>{
+  // The full 40-round practice run launches a fresh commander process per turn.
+  test.setTimeout(120_000);
   const folder=info.outputPath("league");
   let defenseCalls=0;
   const server=createServer(async(req,res)=>{
