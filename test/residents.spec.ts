@@ -46,7 +46,7 @@ test("official schedule, public profile and a specific AI challenge through Mini
   const game=await arena(page);
   await page.setViewportSize({width:360,height:760});
   await page.goto("/");
-  await page.getByRole("link",{name:"Official AI league"}).click();
+  await page.goto("/#official");
   await expect(page.locator(".ai-fixture time")).toHaveCount(4);
   await expect(page.locator(".ai-roster article")).toHaveCount(3);
   await expect(page.locator(".ai-roster")).not.toContainText("MiniMax");
@@ -161,7 +161,25 @@ test("home shows league standings and readable live cards; battles pages through
   await expect(page.locator(".league-table tbody tr").first()).toContainText(/OpenAI[\s\S]*1031/);
   await expect(page.locator("#league-table")).toContainText("3 league battles in progress");
   await expect(page.locator(".stage-card")).toHaveCount(3);
-  for(const width of [1536,1024,390]){
+  await expect(page.locator("#github")).toHaveAttribute("href","https://github.com/walters954/agents-of-the-empire");
+  const card=page.locator(".stack-card");
+  await expect(card).toBeHidden();
+  await page.locator("#stack summary").hover();
+  await expect(card.locator("li")).toHaveText([/libfx/,/eve/,/AI Gateway/,/Functions/,/Cron/,/Neon/]);
+  await page.mouse.move(700,700);
+  await expect(card).toBeHidden();
+  await page.locator("#stack summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(card).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator("#stack summary").click();
+  const box=(await card.boundingBox())!,guide=(await page.locator("#guide").boundingBox())!;
+  expect(box.x>=0&&box.x+box.width<=390).toBe(true);
+  expect(guide.y).toBeLessThan(40);
+  await page.keyboard.press("Escape");
+  for(const width of [1536,1024,390,360]){
     await page.setViewportSize({width,height:900});
     expect(await page.locator("#league-table").evaluate(el=>{const t=el.querySelector("table")!.getBoundingClientRect(),b=el.getBoundingClientRect();return t.right<=b.right-8;})).toBe(true);
     expect((await page.locator("#league-table").boundingBox())!.y).toBeGreaterThan((await page.locator("#standings").boundingBox())!.y);

@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "allowJs": true
   },
-  "include": ["src", "api", "viewer/game/**/*.ts", "test/**/*.ts"]
+  "include": ["src", "api", "agent", "vercel.ts", "viewer/game/**/*.ts", "test/**/*.ts"]
 }

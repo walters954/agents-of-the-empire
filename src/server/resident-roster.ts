@@ -8,29 +8,33 @@ import { findEntry, findMember, identity, type Member } from './rankings.ts';
 import { hash } from './rooms.ts';
 import { transaction } from './pg-pool.ts';
 import { insertMatch, saveMember, selectRegistry } from './pg-registry.ts';
-import type { ResidentResult, ResidentTask } from './resident-model.ts';
+import type { Profile } from './resident-model.ts';
 
 type Persona=Pick<ResidentProfile,'name'|'bio'|'avatar'|'personality'|'active'|'reflections'>;
 type PrivateRoster={persona:Persona; strategies:Record<string,string>; preferred:string};
 const initial=()=>({rating:START_RATING,wins:0,draws:0,losses:0,practice:{wins:0,draws:0,losses:0}});
 const involved=(game:MatchSummary,id:string)=>Object.values(game.agents).some(a=>a.id===id);
 
-export async function profileTask(pool:Pool,handle:Resident):Promise<ResidentTask>{
+/** What a player knows when it reviews its play. Includes its own private strategies. */
+export async function profileContext(pool:Pool,handle:Resident){
   const {rows:[r]}=await pool.query<PrivateRoster>('SELECT persona,strategies,preferred FROM empire.residents WHERE handle=$1',[handle]);
   const model=residents[handle];
-  if(!r)return {kind:'create',context:{model}};
+  if(!r)return {create:true,active:[],context:{model}};
   const league=await selectRegistry(pool,{handles:[handle],account:true});
   const player=findMember(league,handle);
   const active=r.persona.active.map(id=>{
     const {name,wins,losses,draws}=findEntry(player,id).data;
     return {id,name,wins,losses,draws,strategy:r.strategies[id],busy:league.active.some(g=>involved(g,id))};
   });
-  const results=player.results?.map(({options,agents,winner,scores,reason,round})=>({options,agents,winner,scores,reason,round}));
-  return {kind:'review',context:{model,profile:r.persona,active,results}};
+  const results=player.results?.map(({id,options,agents,winner,scores,reason,round})=>({id,options,agents,winner,scores,reason,round}));
+  return {create:false,active,context:{model,profile:r.persona,active,results}};
 }
 
-export async function updateRoster(pool:Pool,handle:Resident,output:Extract<ResidentResult,{kind:'profile'}>,now:number,job:string){
-  await transaction(pool,async db=>{
+export async function updateRoster(pool:Pool,handle:Resident,output:Profile,now:number,job:string){
+  return transaction(pool,async db=>{
+    // A repeated or late session must not change the roster twice.
+    const {rowCount}=await db.query("UPDATE empire.resident_jobs SET status='done',updated_at=$2 WHERE job=$1 AND status<>'done'",[job,now]);
+    if(!rowCount)return false;
     const league=await selectRegistry(db,{handles:[handle],account:true});
     const before=league.members.find(m=>m.owner.handle===handle);
     const {rows:[old]}=await db.query<PrivateRoster>('SELECT persona,strategies,preferred FROM empire.residents WHERE handle=$1',[handle]);
@@ -53,7 +57,7 @@ export async function updateRoster(pool:Pool,handle:Resident,output:Extract<Resi
       preferred=randomBytes(10).toString('hex');
       strategies[preferred]=strategy;
       member.entries.push({fingerprint:hash(strategy),data:{...initial(),handle,id:preferred,runner:'resident',model:residents[handle],
-        harness:'gateway',name:commander.name,revision,published:false}});
+        harness:'libfx',name:commander.name,revision,published:false}});
     }
     if(!preferred||!Object.hasOwn(strategies,preferred))throw new Error('Missing active commander.');
     const persona:Persona={name,bio,avatar,personality,active:Object.keys(strategies),
@@ -61,7 +65,7 @@ export async function updateRoster(pool:Pool,handle:Resident,output:Extract<Resi
     await saveMember(db,member,before);
     await db.query(`INSERT INTO empire.residents(handle,persona,strategies,preferred) VALUES ($1,$2,$3,$4)
       ON CONFLICT(handle) DO UPDATE SET persona=$2,strategies=$3,preferred=$4`,[handle,persona,strategies,preferred]);
-    await db.query("UPDATE empire.resident_jobs SET status='done',updated_at=$2 WHERE job=$1",[job,now]);
+    return true;
   });
 }
 

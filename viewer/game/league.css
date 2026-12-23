@@ -25,6 +25,18 @@
 .live-stage.multi .stage-map { max-width: 280px; }
 .live-stage.multi .stage-sides { grid-template-columns: minmax(0, 1fr); }
 .league-standing { grid-column: 1/-1; }
+.vercel-mark { height: .8em; width: auto; flex: none; color: white; }
+.powered-by { position: relative; }
+.powered-by summary { list-style: none; cursor: pointer; background: #05070ff0; border-color: #ffffff70; color: white; }
+.powered-by summary::-webkit-details-marker { display: none; }
+.powered-by .stack-card { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20; width: min(370px,calc(100vw - 30px)); padding: 18px 20px 16px; background: #0b1024; text-align: left; }
+/* Bridge the gap so the pointer can reach the card without closing it. */
+.stack-card::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }
+.stack-card h2 { display: flex; align-items: center; gap: 10px; font-size: 27px; color: #ffdf97; }
+.stack-card ul { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 11px; }
+.stack-card li a { font: 400 21px/1.1 var(--face); color: var(--paper); }
+.stack-card li a:hover { color: var(--gold); }
+.stack-card li p { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: #b5c6e7; }
 .league-standing[hidden] { display: none; }
 .league-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
 .league-table th { font-size: 12px; font-weight: 600; color: #b5c6e7; padding: 4px 8px; text-align: right; }
@@ -191,8 +203,10 @@
   .hero .hero-sub { font-size:13px; max-width:92%; }
   .paste-hint { font-size:12px; width:92%; margin:5px auto 0; }
   .hub-links { display:grid; grid-template-columns:repeat(2,auto); gap:0 20px; }
-  [data-scene=home] #chrome .tool.labelled#guide span { display:none; }
-  #chrome .account-link { max-width:42vw; }
+  .powered-by { position: static; }
+  .powered-by .stack-card { left: 15px; top: 62px; }
+  [data-scene=home] #chrome .tool.labelled:is(#guide,#github,summary) span { display:none; }
+  #chrome .account-link { max-width:32vw; }
   .hub-heading h2 { font-size:28px; gap:8px; }
   .duo .portrait { height:34px; width:34px; }
   .bout-info strong { font-size:22px; }
@@ -477,7 +491,6 @@ input[type=file]::file-selector-button { cursor:pointer; color:#ffe0a4; backgrou
 .score-report tfoot tr:first-child > * { font-weight:400; }
 .score-report .fine { margin-top:10px; }
 
-.battle-links { display:flex; flex-wrap:wrap; gap:0 9px; justify-content:center; }
 .ai-fixture { flex-wrap:wrap; gap:4px 12px; padding:10px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .ai-fixture time { color:var(--muted); font-size:14px; }
 .ai-roster { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr)); gap:13px; }
@@ -490,9 +503,7 @@ input[type=file]::file-selector-button { cursor:pointer; color:#ffe0a4; backgrou
 .ai-profile a:hover h3 { text-decoration:underline; }
 
 /* Saved strategies have a separate entry point from ranked invitations. */
-.prompt-entry,.battle-saved { display:inline-flex; align-items:center; justify-content:center; gap:6px; color:#abf3d9; font-weight:700; white-space:nowrap; }
-.prompt-entry { min-height:33px; font-size:14px; margin-top:6px; padding:5px 13px; border:1px solid #8acdb5a3; border-radius:6px; background:#0d2342ee; box-shadow:0 2px #091330; text-shadow:0 1px 2px #03142a; }
-.prompt-entry:hover { color:#fff2be; border-color:#ebc574; background:#1c3157; }
+.battle-saved { display:inline-flex; align-items:center; justify-content:center; gap:6px; color:#abf3d9; font-weight:700; white-space:nowrap; }
 .ranking.prompt-ready { gap:10px; }
 .prompt-ready>:first-child { display:flex; flex:1; min-width:0; gap:inherit; align-items:center; }
 .battle-saved { flex:none; font-size:12px; background:#1d4456; border:1px solid #36776e; border-radius:5px; padding:7px 9px; min-height:34px; transition:color .15s,background .15s; }
@@ -511,3 +522,5 @@ input[type=file]::file-selector-button { cursor:pointer; color:#ffe0a4; backgrou
   .battle-saved { padding:6px; font-size:11px; }
   .battle-saved .i-sparkle {display:none;}
 }
+/* The stack card links to the source too, so the narrowest phones drop the button. */
+@media (max-width:372px) { [data-scene=home] #github { display:none; } }

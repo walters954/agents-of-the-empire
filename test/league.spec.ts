@@ -720,7 +720,7 @@ test("a guest finds a saved prompt, compares the two ways to play and challenges
   await bind(page);
   await page.setViewportSize({width:360,height:760});
   await page.goto("/");
-  await page.getByRole("link",{name:"Battle a saved prompt"}).click();
+  await page.goto("/#prompts");
   await expect(page.locator(".player-entry")).toContainText("@raven");
   await page.locator("#player-query").fill("someone");
   await expect(page.locator("#player-list")).toContainText("No matches");

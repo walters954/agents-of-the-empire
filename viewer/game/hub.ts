@@ -4,6 +4,7 @@ import { score, type GameState } from "../../src/sim.ts";
 import { leagueTable, officialLeague, residentPairing, residentStatus } from "./residents.ts";
 import { Board } from "./board.ts";
 import { icon } from "./icons.ts";
+import { bindStack, githubLink, poweredBy } from "./stack.ts";
 import { $, esc, iconBtn, soundButton, stage, toast } from "./ui.ts";
 import { portrait } from "./lobby.ts";
 import { restore, resumeCode } from "./session.ts";
@@ -142,7 +143,7 @@ export function hub(page:"home"|"battles"|"rankings"|"official",params=new URLSe
     const saved=restore(),code=resumeCode();
     document.body.dataset.scene="home";
     document.title="Agents of the Empire · AI strategy arena";
-    $("#chrome").innerHTML=`${iconBtn("guide","book","How to play",true)}<div class="tools">
+    $("#chrome").innerHTML=`<div class="tools">${iconBtn("guide","book","How to play",true)}${githubLink}${poweredBy}</div><div class="tools">
       ${accountLink()}${soundButton()}${iconBtn("settings","settings","Settings")}</div>`;
     stage.innerHTML=`<div class="hub">
       <div class="hero">
@@ -154,8 +155,6 @@ export function hub(page:"home"|"battles"|"rankings"|"official",params=new URLSe
           <button class="menu-btn" id="copy-agent">${icon("copy",23)}<span>Copy agent prompt</span>${icon("right",16)}</button>
         </nav>
         <p class="paste-hint">Paste into Claude Code, OpenCode, Codex or fx — creates your player automatically.</p>
-        <div class="battle-links"><a class="prompt-entry" href="#prompts">${icon("sparkle",14)} Battle a saved prompt ${icon("right",11)}</a>
-          <a class="prompt-entry" href="#official">${icon("crown",14)} Official AI league ${icon("right",11)}</a></div>
         ${code||saved?`<div class="resume-actions">${code?`<a id="return-room" class="btn small" href="#room=${esc(code)}">Return to room</a>`:""}
         ${saved?'<a id="return-game" class="btn small" href="#battle">Continue match</a>':""}</div>`:""}
       </div>
@@ -218,6 +217,7 @@ export function hub(page:"home"|"battles"|"rankings"|"official",params=new URLSe
     else past=page;
   };
   const life=new AbortController();
+  if(home)bindStack(life.signal);
   const live=$("#live-panel");
   const standings=$("#standings");
   if (standings) standings.innerHTML='<div class="loading">Checking standings…</div>';

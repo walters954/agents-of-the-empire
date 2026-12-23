@@ -6,6 +6,8 @@ import { openPool } from './pg-pool.ts';
 import { PgStore } from './postgres.ts';
 import { budgetReport } from './resident-budget.ts';
 import { runResidents, type ResidentTrace } from './resident-worker.ts';
+import { endReview, submitReview, type Think } from './resident-mind.ts';
+import { gatewayReply } from '../../test/gateway.ts';
 
 const url=testDatabase();
 test('unusable replies never park a battle, outages never forfeit turns, and one stall leaves later events alone',{skip:!url},async t=>{
@@ -13,46 +15,62 @@ test('unusable replies never park a battle, outages never forfeit turns, and one
   t.after(()=>pool.end());
   let now=Date.parse('2026-12-23T13:00Z');
   const board=()=>new PgStore(pool).standings(now);
-  const usage={prompt_tokens:800,completion_tokens:100};
-  const say=(answer:unknown,finish_reason='stop')=>Response.json({choices:[{finish_reason,message:{content:JSON.stringify(answer)}}],usage});
-  const systems:string[]=[];
+  const say=(call:unknown)=>gatewayReply({call});
+  const bodies:string[]=[];
   let turn=()=>say({actions:[]});
   const request:typeof fetch=async(_,init)=>{
-    const {messages:[system,user]}=JSON.parse(String(init?.body));
-    if(user.content.startsWith('{'))return say({name:'Owl',personality:'Calm',bio:'A scout.',avatar:Array(8).fill('01011010'),
-      reflection:'Patience.',commander:{name:'Wing',strategy:'Hold the pass'}});
-    systems.push(system.content);
+    bodies.push(String(init?.body));
     return turn();
   };
+  const answer={name:'Owl',personality:'Calm',bio:'A scout.',avatar:Array(8).fill('01011010'),
+    reflection:'Patience.',commander:{name:'Wing',strategy:'Hold the pass'}};
+  const eve:Think=async(who)=>{
+    await submitReview(pool,who,answer,now);
+    await endReview(pool,who,{inputTokens:800,outputTokens:100},now);
+    return true;
+  };
+  let think=eve;
   const traces:ResidentTrace[]=[];
-  const run=(maxCalls=20)=>runResidents(pool,{trace:e=>traces.push(e),key:'fake-never-sent',time:()=>now,request,maxCalls});
+  const run=(maxCalls=20)=>runResidents(pool,{trace:e=>traces.push(e),key:'fake-never-sent',time:()=>now,request,think:(...args)=>think(...args),maxCalls});
   const jobs=async(status:string)=>(await pool.query("SELECT job FROM empire.resident_jobs WHERE status=$1 AND job LIKE 'move:%'",[status])).rows.length;
   await pool.query('UPDATE empire.resident_control SET enabled=true');
-  await run();
+  // eve is down, then refuses, then a session ends without a review. Each is
+  // tried again, and a refused session gives its money back.
+  think=async()=>false;
+  assert.equal(await run(),3);
+  assert.equal(await run(),0);
+  assert.equal((await budgetReport(pool,now)).countedUsd,0);
+  now+=60000;
+  think=async who=>{assert.equal((await endReview(pool,who,{inputTokens:900,outputTokens:50},now)).outcome,'rejected');return true;};
+  assert.equal(await run(),3);
+  now+=60000;
+  think=eve;
+  assert.equal(await run(),3);
+  assert.equal((await board()).residents!.length,3);
+  traces.length=0;
   const [morning,noon,tomorrow]=residentSchedule(now);
   now=morning.at;
 
   // Today's failure: all output spent on reasoning, three times in a row.
-  turn=()=>say('','length');
-  assert.equal(await run(3),3);
+  turn=()=>gatewayReply({text:'Let me think',finish:'length'});
+  assert.equal(await run(1),1);
   let [game]=(await board()).live;
   assert.equal(game.index,1);
   assert.equal(game.residentStatus,'queued');
   assert.equal(await jobs('passed'),1);
-  assert.doesNotMatch(systems[0],/previous reply was rejected/);
-  assert.match(systems[1],/ran out of output tokens/);
+  assert.equal(bodies.length,3);
   // Known usage is settled, so failed replies do not hold back the budget.
   assert.equal((await budgetReport(pool,now)).breakdown.reduce((n,r)=>n+r.pending,0),0);
 
   const failed=traces.filter(e=>e.kind==='turn');
-  assert.deepEqual(failed.map(e=>[e.turn,e.attempt,e.outcome]),[[0,1,'rejected'],[0,2,'rejected'],[0,3,'passed']]);
-  assert.ok(failed.every(e=>e.match===game.id&&e.outputTokens===100&&/output tokens/.test(e.reason!)));
+  assert.deepEqual(failed.map(e=>[e.turn,e.attempt,e.outcome]),[[0,1,'rejected'],[0,1,'rejected'],[0,1,'rejected'],[0,1,'passed']]);
+  assert.ok(failed.every(e=>e.match===game.id&&e.outputTokens===(e.outcome==='passed'?300:100)&&/output tokens/.test(e.reason!)));
 
   // An illegal move is explained, then corrected without passing.
-  systems.length=0;
-  turn=()=>say({actions:systems.length===1?[{type:'gather',unit_id:'Aw99'}]:[]});
-  assert.equal(await run(2),2);
-  assert.match(systems[1],/None of your actions were legal.*you have no unit Aw99/);
+  bodies.length=0;
+  turn=()=>say({actions:bodies.length===1?[{type:'gather',unit_id:'Aw99'}]:[]});
+  assert.equal(await run(1),1);
+  assert.match(bodies[1],/None of your actions were legal.*you have no unit Aw99/);
   assert.equal((await board()).live[0].index,2);
   assert.equal(await jobs('passed'),1);
 

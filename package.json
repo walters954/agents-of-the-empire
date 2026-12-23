@@ -36,6 +36,9 @@
     "@simplewebauthn/server": "^14.2.1",
     "@vercel/blob": "^2.9.0",
     "@vercel/functions": "^4.0.4",
+    "ai": "7.1.16",
+    "eve": "1.21.0",
+    "libfx": "0.0.21",
     "pg": "^8.23.1",
     "qrcode-generator": "2.0.4"
   },

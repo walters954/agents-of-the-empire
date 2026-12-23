@@ -103,6 +103,11 @@ export async function settle(pool:Pool, id:string, usage:Usage):Promise<void> {
   if (result.rowCount !== 1) throw new Error("Resident reservation already settled.");
 }
 
+/** Give back a reservation when the request certainly never ran. */
+export async function release(pool:Pool, id:string):Promise<void> {
+  await pool.query("DELETE FROM empire.resident_budget WHERE id=$1 AND list_usd IS NULL",[id]);
+}
+
 // Private operator report only. Keep unconfirmed holds and estimated charges
 // separate from provider bills, even when a request produced no usable move.
 export async function budgetReport(pool:Pool, now:number) {

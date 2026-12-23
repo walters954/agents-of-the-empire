@@ -7,6 +7,8 @@ import { createLeague } from './league.ts';
 import { openPool } from './pg-pool.ts';
 import { PgStore } from './postgres.ts';
 import { runResidents } from './resident-worker.ts';
+import { endReview, readBattle, submitReview, type Mind, type Think } from './resident-mind.ts';
+import { gatewayReply } from '../../test/gateway.ts';
 import { hash } from './rooms.ts';
 import { budgetReport } from './resident-budget.ts';
 
@@ -31,16 +33,29 @@ test('resident lifecycle: private funding, recovery, review, ranked results and 
   const board=()=>store.standings(now);
   const secret='Private hidden opening';
   let sent=0;
-  const request:typeof fetch=async(_,init)=>{
+  const request:typeof fetch=async()=>{
     sent++;
-    const {model,messages}=JSON.parse(String(init?.body));
-    const content=messages[1].content;
-    const task=content.startsWith('{')?JSON.parse(content):null;
-    const answer=task?{name:'Owl',personality:'Calm',bio:'A scout.',avatar:Array(8).fill('01011010'),reflection:'A patient advance.',
-      commander:{name:'Wing',strategy:task.active?'New approach':secret+model,retireId:task.active?.[0].id}}:{actions:[]};
-    return Response.json({choices:[{message:{content:JSON.stringify(answer)}}],usage:{prompt_tokens:800,completion_tokens:100,cost:0.007654}});
+    return gatewayReply({call:{actions:[]},metadata:{gateway:{cost:'0.007654'}}});
   };
-  const run=(maxCalls=20)=>runResidents(pool,{key:'fake-never-sent',time:()=>now,request,maxCalls});
+  // What eve does with a session: read, submit, then settle the bill.
+  const minds:Mind[]=[];
+  const think:Think=async(who,message)=>{
+    sent++;
+    minds.push(who);
+    const {model,active,results}=JSON.parse(message);
+    if(results?.length){
+      const battle=await readBattle(pool,who,results[0].id);
+      assert.match(battle.moves!,/^1A: pass\n1B: pass/);
+      await assert.rejects(readBattle(pool,{...who,player:'empire-gemini'},'0'.repeat(20)));
+    }
+    const answer={name:'Owl',personality:'Calm',bio:'A scout.',avatar:Array(8).fill('01011010'),reflection:'A patient advance.',preferredId:'',
+      commander:{name:'Wing',strategy:active?'New approach':secret+model,retireId:active?.[0].id??null}};
+    await assert.rejects(submitReview(pool,who,{...answer,bio:''},now),/bio must be/);
+    assert.equal((await submitReview(pool,who,answer,now)).saved,true);
+    assert.equal((await endReview(pool,who,{inputTokens:8000,outputTokens:900,costUsd:0.007654},now)).outcome,'ok');
+    return true;
+  };
+  const run=(maxCalls=20)=>runResidents(pool,{key:'fake-never-sent',time:()=>now,request,think,maxCalls});
   const post=async(key:string,d:object,status=200,endpoint='agent')=>{
     const league=createLeague(store,request,()=>now);
     const response=await league(new Request('https://game.test/api/'+endpoint,{method:'POST',body:JSON.stringify(d),
@@ -61,7 +76,7 @@ test('resident lifecycle: private funding, recovery, review, ranked results and 
   now=event.at;
   // A temporary provider failure leaves the same turn pending. A repeated
   // scheduler tick must neither duplicate the game nor bypass backoff.
-  assert.equal(await runResidents(pool,{key:'fake',time:()=>now,request:async()=>new Response(null,{status:503})}),1);
+  assert.equal(await runResidents(pool,{key:'fake',time:()=>now,think,request:async()=>new Response(null,{status:503})}),1);
   assert.equal((await board()).live[0].residentStatus,'retry');
   assert.equal(await run(),0);
   now+=60000;
@@ -93,6 +108,9 @@ test('resident lifecycle: private funding, recovery, review, ranked results and 
   now+=3*3600000;
   assert.equal(await run(),3);
   assert.equal(await run(),0);
+  // A repeated session cannot change the roster again.
+  assert.equal((await submitReview(pool,minds.at(-1)!,{name:'Owl',personality:'Calm',bio:'A scout.',avatar:Array(8).fill('01011010'),
+    reflection:'Again.',commander:{name:'Extra',strategy:'Again'}},now)).saved,false);
   const original=profiles[0];
   const retired=await post('',{op:'commander',id:original.active[0]},200,'league');
   assert.equal(retired.prompt,secret+original.model);

@@ -6,9 +6,11 @@ import { activeSide, advance, position } from '../arena/match.ts';
 import type { Action } from '../sim.ts';
 import { canSideAct, createGame, residentProgress, summary, type Game } from './league.ts';
 import { PgStore, residentWorker } from './postgres.ts';
-import { budgetDay, reserve, settle } from './resident-budget.ts';
-import { bounds, residentCall, ResidentError, type ResidentTask } from './resident-model.ts';
-import { profileTask, scheduleGame, updateRoster } from './resident-roster.ts';
+import { budgetDay, release, reserve, settle } from './resident-budget.ts';
+import { REVIEW, type Think } from './resident-mind.ts';
+import { ResidentError } from './resident-model.ts';
+import { profileContext, scheduleGame } from './resident-roster.ts';
+import { playTurn } from './resident-turn.ts';
 import { hash } from './rooms.ts';
 import { endFormerGames } from './legacy-minimax.ts';
 
@@ -45,9 +47,7 @@ async function nextWork(pool:Pool,now:number):Promise<Work|undefined>{
   });
 }
 
-async function prepare(pool:Pool,work:Work):Promise<{task:ResidentTask;game?:Game;version?:string}>{
-  const {match,handle}=work;
-  if(!match)return {task:await profileTask(pool,handle)};
+async function prepare(pool:Pool,handle:Resident,match:MatchSummary):Promise<{game:Game;version?:string;strategy:string}>{
   const seat=match.next!, commander=match.agents[seat];
   const {rows:[row]}=await pool.query(`SELECT m.state,m.version,r.strategies->>$2 AS strategy
     FROM empire.matches m JOIN empire.residents r ON r.handle=$3
@@ -56,7 +56,7 @@ async function prepare(pool:Pool,work:Work):Promise<{task:ResidentTask;game?:Gam
   const game:Game=row.state??createGame(await new PgStore(pool).readRegistry({match:match.id}),match.id);
   if(game.seats[seat]?.fingerprint!==hash(row.strategy)||game.battle.turns.length!==match.index||activeSide(match.index)!==seat)
     throw new Error('Strategy or position changed.');
-  return {game,version:row.version,task:{kind:'turn',strategy:row.strategy,pos:position(game.battle,seat)}};
+  return {game,version:row.version,strategy:row.strategy};
 }
 
 async function blocked(pool:Pool,work:Work,now:number,status:'budget'|'retry',delay=0){
@@ -81,14 +81,14 @@ async function play(pool:Pool,job:string,game:Game,version:string|undefined,acti
   await pool.query('UPDATE empire.resident_jobs SET status=$3,updated_at=$2 WHERE job=$1',[job,now,status]);
 }
 
-/** One line per model request, for private runtime logs. Never include the
+/** One line per turn or review, plus one per refused reply, for private runtime logs. Never include the
  * strategy, prompt, raw reply or credentials. Reasons can name live units. */
 export interface ResidentTrace {
   event:'resident-turn'; job:string; match?:string; turn?:number; player:string; model:string; kind:string; attempt:number;
-  outcome:'ok'|'rejected'|'passed'|'provider'|'budget'|'error'; reason?:string; ms:number;
-  inputTokens?:number; outputTokens?:number; actions?:number;
+  outcome:'ok'|'started'|'rejected'|'passed'|'provider'|'budget'|'error'; reason?:string; ms:number;
+  inputTokens?:number; cachedTokens?:number; outputTokens?:number; actions?:number;
 }
-export interface WorkerOptions {trace?:(entry:ResidentTrace)=>void; key:string; request?:typeof fetch; time?:()=>number; maxCalls?:number}
+export interface WorkerOptions {trace?:(entry:ResidentTrace)=>void; key:string; request?:typeof fetch; think:Think; time?:()=>number; maxCalls?:number}
 export async function runResidents(pool:Pool,opts:WorkerOptions){
   if(!opts.key.trim())throw new Error('Missing Gateway key.');
   const clock=opts.time??Date.now, start=clock(), lease=randomUUID();
@@ -97,8 +97,6 @@ export async function runResidents(pool:Pool,opts:WorkerOptions){
     WHERE enabled AND lease_until<=$3`,[lease,start+120000,start]);
   if(!acquired.rowCount)return 0;
   let calls=0;
-  // Why a reply was rejected, for an immediate retry in this batch only.
-  const feedback=new Map<string,string>();
   try{
     // Keep slots and retirement available even when an absent challenger
     // never requests another game. Official turns have no such deadline.
@@ -123,36 +121,57 @@ export async function runResidents(pool:Pool,opts:WorkerOptions){
       const began=clock();
       const trace=(outcome:ResidentTrace['outcome'],extra:Partial<ResidentTrace>={})=>opts.trace?.({event:'resident-turn',job,
         match:match?.id,turn:match?.index,player:handle,model,kind:match?'turn':job.split(':')[0],attempt:attempts,outcome,ms:clock()-began,...extra});
-      let ready:Awaited<ReturnType<typeof prepare>>|undefined, hold:string|null=null;
+      const reserveFor=(kind:string,limit:{inputTokens:number;outputTokens:number})=>
+        reserve(pool,{model,kind,matchId:match?.id,...limit,cap:Number(control.daily_cap),now:clock()});
+      const pause=async()=>{await blocked(pool,work,clock(),'budget');trace('budget');};
+      // The Gateway or eve is down: wait longer each time, up to 10 minutes.
+      const wait=async(outcome:'provider'|'error',error:unknown)=>{
+        const reason=error instanceof ResidentError?error.detail:error instanceof Error?error.message.slice(0,200):undefined;
+        trace(outcome,{reason});
+        await blocked(pool,work,clock(),'retry',minute*Math.min(attempts,10));
+      };
+      if(!match){
+        // eve runs reviews in its own session, so a slow one never delays a battle.
+        try{
+          const {context}=await profileContext(pool,handle);
+          const hold=await reserveFor(job.split(':')[0],REVIEW);
+          if(!hold){await pause();continue;}
+          calls++;
+          await pool.query('UPDATE empire.resident_jobs SET retry_at=$2 WHERE job=$1',[job,now+10*minute]);
+          if(await opts.think({player:handle,job,hold},JSON.stringify(context)))trace('started');
+          else{await release(pool,hold);throw new ResidentError('provider',undefined,undefined,'eve refused the session');}
+        }catch(error){await wait(error instanceof ResidentError?'provider':'error',error);}
+        continue;
+      }
+      let ready:Awaited<ReturnType<typeof prepare>>|undefined;
       try{
-        ready=await prepare(pool,work);
-        const {task,game,version}=ready;
-        task.feedback=feedback.get(job);
-        hold=await reserve(pool,{model,kind:task.kind,matchId:match?.id,...bounds(task),cap:Number(control.daily_cap),now:clock()});
-        if(!hold){await blocked(pool,work,now,'budget');trace('budget');continue;}
+        ready=await prepare(pool,handle,match);
+        const {game,version,strategy}=ready;
         calls++;
-        const {result,usage}=await residentCall(task,model,opts.key,opts.request??fetch);
-        await settle(pool,hold,usage);
-        if(result.kind==='profile')await updateRoster(pool,handle,result,clock(),job);
-        else if(game)await play(pool,job,game,version,result.actions,clock(),'done');
-        trace('ok',{inputTokens:usage.inputTokens,outputTokens:usage.outputTokens,...(result.kind==='turn'&&{actions:result.actions.length})});
+        const result=await playTurn({strategy,pos:position(game.battle,match.next!),model,key:opts.key,request:opts.request??fetch,
+          reserve:limit=>reserveFor('turn',limit), settle:(hold,usage)=>settle(pool,hold,usage),
+          rejected:(reason,usage)=>trace('rejected',{reason,inputTokens:usage?.inputTokens,outputTokens:usage?.outputTokens})});
+        if('budget' in result){calls--;await pause();continue;}
+        const {actions,usage}=result;
+        await play(pool,job,game,version,actions,clock(),'done');
+        trace('ok',{inputTokens:usage.inputTokens,cachedTokens:usage.cached,outputTokens:usage.outputTokens,actions:actions.length});
       }catch(error){
         // Unknown provider outcomes retain their full hold. Do not log prompts.
-        const reply=error instanceof ResidentError&&error.fault==='reply'?error:undefined;
-        const detail={reason:reply?.feedback??(error instanceof ResidentError?error.detail:error instanceof Error?error.message.slice(0,200):undefined),
-          inputTokens:reply?.usage?.inputTokens,outputTokens:reply?.usage?.outputTokens};
-        try{
-          if(reply?.usage&&hold)await settle(pool,hold,reply.usage);
-          if(reply&&attempts>=3&&ready?.game){
-            // Three unusable replies: pass this turn so the battle goes on.
+        if(!(error instanceof ResidentError)||error.fault==='provider'){
+          await wait(error instanceof ResidentError?'provider':'error',error);
+          continue;
+        }
+        const detail={reason:error.feedback,inputTokens:error.usage?.inputTokens,outputTokens:error.usage?.outputTokens};
+        if(ready&&(error.exhausted||attempts>=3)){
+          // Three unusable replies: pass this turn so the battle goes on.
+          try{
             await play(pool,job,ready.game,ready.version,[],clock(),'passed');
             trace('passed',detail);
             continue;
-          }
-        }catch{ /* The turn changed or storage failed. Leave it for a retry. */ }
-        trace(reply?'rejected':error instanceof ResidentError?'provider':'error',detail);
-        if(reply?.feedback)feedback.set(job,reply.feedback);
-        await blocked(pool,work,clock(),'retry',reply?0:minute*Math.min(attempts,10));
+          }catch{ /* The turn changed or storage failed. Leave it for a retry. */ }
+        }
+        trace('rejected',detail);
+        await blocked(pool,work,clock(),'retry');
       }
     }
     return calls;
